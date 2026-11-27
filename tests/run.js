@@ -209,7 +209,8 @@ const liveAgent = () => {
     const N = { status: 'NotSigned' };
     assert(cam.judge('C:\\Users\\k\\AppData\\Roaming\\svc\\host.exe', N, 'strict') === 'kill', 'unsigned appdata');
     assert(cam.judge('C:\\Users\\k\\AppData\\Roaming\\svc\\host.exe', N, 'audit') === 'danger', 'audit mode kills');
-    assert(cam.judge('C:\\Users\\k\\AppData\\Local\\Temp\\x.exe', null, 'strict') === 'kill', 'unknown sig in temp');
+    assert(cam.judge('C:\\Users\\k\\AppData\\Local\\Temp\\x.exe', null, 'strict') === 'retry', 'no signature answer must not kill (busy worker)');
+    assert(cam.judge('C:\\Users\\k\\AppData\\Local\\Temp\\x.exe', { status: 'HashMismatch' }, 'strict') === 'kill', 'bad signature in temp');
     assert(cam.judge('D:\\temp\\New folder0\\Game\\game.exe', N, 'strict') === 'danger', 'unsigned elsewhere');
     assert(cam.judge('C:\\Program Files\\Old\\old.exe', N, 'strict') === 'warn', 'unsigned installed');
     assert(cam.judge('C:\\Users\\k\\AppData\\Roaming\\Zoom\\bin\\Zoom.exe', V, 'strict') === 'notice', 'signed per-user');
@@ -228,6 +229,23 @@ const liveAgent = () => {
     assert(r[0].id === 'Google.Chrome' && r[0].available === '158.0.8127.89' && r[0].risky, 'chrome');
     assert(r[1].id === 'RARLab.WinRAR' && r[1].risky && r[1].name === 'WinRAR 7.01 (64-bit)', 'winrar');
     assert(r[2].version === '< 4.6.2' && !r[3].risky, 'others');
+  });
+
+  await t('PowerShell quoting doubles curly quotes too (no code injection through a file name)', () => {
+    const fw = require('../engine/lib/firewall');
+    const evil = 'C:\\Users\\u\\AppData\\Local\\Temp\\a\u2019;calc;\u2019.exe';
+    assert(fw.psQuote(evil) === "'C:\\Users\\u\\AppData\\Local\\Temp\\a\u2019\u2019;calc;\u2019\u2019.exe'", fw.psQuote(evil));
+    assert(fw.isProtectedPath(evil) === 'not-a-plain-path', 'curly-quote path accepted for a firewall rule');
+    const script = '[Console]::OutputEncoding=[Text.Encoding]::UTF8; Write-Output ' + fw.psQuote("a'b\u2018c\u2019d");
+    const r = require('child_process').execFileSync('powershell.exe', ['-NoProfile', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], { encoding: 'utf8' }).trim();
+    assert(r === "a'b\u2018c\u2019d", 'PowerShell read back ' + r);
+  });
+  await t('the installed path is recognised as installed', () => {
+    const src = fs.readFileSync(path.join(ROOT, 'engine', 'lib', 'core.js'), 'utf8');
+    const m = /const INSTALLED = (\/.+?\/i)\.test/.exec(src);
+    assert(m, 'INSTALLED regex not found');
+    const re = eval(m[1]);
+    assert(re.test('C:\\Program Files\\K Guard') && !re.test('D:\\P R O\\Cloud Data\\K Guard'), 'regex ' + m[1]);
   });
 
   // ---------- protection mode lives in an admin-only file ----------
@@ -313,6 +331,21 @@ const liveAgent = () => {
     assert((await req('/api/status', { Host: host, 'x-kg-token': agent.TOKEN })).code === 200, 'good');
     assert((await req('/../engine/agent.js', { Host: host })).code !== 200, 'path traversal');
     assert((await req('/index.html', { Host: host })).code === 200, 'ui');
+  });
+  await t('an open K Vault needs the page\'s session secret, not just the dashboard token', async () => {
+    const vault = require('../engine/lib/vault');
+    vault.setKdfCost(2 ** 12);
+    const c = await agent.action('vault-create', { master: 'unit test master 12345' });
+    assert(c.ok && /^[0-9a-f]{64}$/.test(c.session), 'no session');
+    await agent.action('vault-add', { s: c.session, entry: { site: 'x', password: 'p1' } });
+    let refused = false; try { await agent.action('vault-list', {}); } catch (e) { refused = e.message === 'vault-locked'; }
+    assert(refused, 'listed without the session');
+    refused = false; try { await agent.action('vault-get', { s: 'f'.repeat(64), id: 'x' }); } catch (e) { refused = e.message === 'vault-locked'; }
+    assert(refused, 'wrong session accepted');
+    assert((await agent.action('vault-list', { s: c.session })).length === 1, 'right session refused');
+    await agent.action('vault-lock');
+    refused = false; try { await agent.action('vault-list', { s: c.session }); } catch (e) { refused = e.message === 'vault-locked'; }
+    assert(refused, 'old session works after lock');
   });
   agent.server.close();
 

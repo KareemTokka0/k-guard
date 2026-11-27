@@ -90,7 +90,7 @@ async function keepProtections(reason) {
       ...arr(cur.exExt).filter((x) => x && !/^N\/A/.test(x) && !okList('extension').has(lower(x))).map((v) => ({ kind: 'ExclusionExtension', v }))
     ];
     for (const x of newEx) {
-      const rm = await runPs(['-NoProfile', '-Command', `Remove-MpPreference -${x.kind} '${String(x.v).replace(/'/g, "''")}'`]);
+      const rm = await runPs(['-NoProfile', '-Command', `Remove-MpPreference -${x.kind} ${psQuote(x.v)}`]);
       // An exclusion set by Group Policy cannot be removed this way: report it once, not every 5 minutes.
       if (rm.err) { if (!failedRemovals.has(x.kind + x.v)) { failedRemovals.add(x.kind + x.v); log('protection', 'warn', { action: 'exclusion-remove-failed', kind: x.kind, value: x.v, detail: rm.stderr.slice(0, 300) }); } continue; }
       log('protection', 'critical', { action: 'exclusion-removed', kind: x.kind, value: x.v, reason, reasons: [{ code: 'NEW_EXCLUSION', ar: `حد ضاف استثناء في Defender (${x.v}) من غير موافقة K Guard. برامج السرقة بتعمل كده عشان Defender ما يفحصش فولدرها، فـ K Guard شاله` }] });
@@ -115,7 +115,11 @@ function profileArgs() {
   return a;
 }
 
+const { psQuote } = require('./lib/firewall');
 const LSASS_RULE = '9e6c4e1f-7d60-472f-ba1a-a39ef669e4b2';
+// Windows services Microsoft documents as harmless LSASS-rule noise. Named, so rundll32 comsvcs.dll MiniDump and
+// other LOLBin dumps of LSASS still show as real blocks.
+const LSASS_NOISE = new Set(['svchost.exe', 'wmiprvse.exe', 'taskhostw.exe', 'msmpeng.exe', 'mssense.exe', 'searchindexer.exe', 'searchprotocolhost.exe', 'nvcontainer.exe', 'csrss.exe', 'wininit.exe', 'services.exe', 'lsaiso.exe', 'smss.exe', 'sihost.exe', 'werfault.exe']);
 async function autoTrust(id, d) {
   // Event fields (Defender provider manifest): 1121 ASR block -> Path = the blocked file, Process Name = the
   // process that triggered it; 1123 CFA block -> Path = the protected file, Process Name = the program that tried to
@@ -129,10 +133,10 @@ async function autoTrust(id, d) {
   // rundll32 or powershell after one block would switch ASR off for every attack that uses them.
   const lolbin = SCRIPT_HOSTS.has(lower(path.basename(file))) || /^c:\\windows\\/i.test(file);
   if (sig && sig.status === 'Valid' && TRUSTED_SIGNERS.test(signer || '') && !lolbin) {
-    const ps = kind === 'asr' ? `Add-MpPreference -AttackSurfaceReductionOnlyExclusions '${file.replace(/'/g, "''")}'` : `Add-MpPreference -ControlledFolderAccessAllowedApplications '${file.replace(/'/g, "''")}'`;
+    const ps = kind === 'asr' ? `Add-MpPreference -AttackSurfaceReductionOnlyExclusions ${psQuote(file)}` : `Add-MpPreference -ControlledFolderAccessAllowedApplications ${psQuote(file)}`;
     await runPs(['-NoProfile', '-Command', ps]);
     log('protection', 'info', { action: 'auto-trusted', kind, file, signer, target: id === 1123 ? d.Path : d['Process Name'] });
-  } else if (kind === 'asr' && lower(d.ID || '') === LSASS_RULE && /^c:\\windows\\system32\\[^\\]+\.exe$/i.test(file) && sig && sig.status === 'Valid' && /^Microsoft Windows/.test(signer || '')) {
+  } else if (kind === 'asr' && lower(d.ID || '') === LSASS_RULE && /^c:\\windows\\system32\\[^\\]+\.exe$/i.test(file) && LSASS_NOISE.has(lower(path.basename(file))) && sig && sig.status === 'Valid' && /^Microsoft Windows/.test(signer || '')) {
     // Windows' own services (svchost, WmiPrvSE) open LSASS all day; Microsoft documents these blocks as harmless
     // noise. Only kept as info so the feed shows real blocks.
     log('protection', 'info', { action: 'asr-noise', file, rule: d.ID, target: d['Process Name'] });

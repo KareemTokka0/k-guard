@@ -156,8 +156,8 @@ function create(master) {
     const kdf = { name: 'scrypt', N: options.kdfN, r: options.kdfR, p: options.kdfP, keyLen: 32 };
     const salt = crypto.randomBytes(32);
     const key = await deriveKey(master, salt, kdf);
+    writeEnvelope(seal(key, salt, kdf, [])); // the file first: if this write fails, no "open" vault without a file
     startSession(key, salt, kdf, []);
-    commit([]);
     core.record('vault', 'info', { action: 'vault-created' });
     return { ok: true };
   });

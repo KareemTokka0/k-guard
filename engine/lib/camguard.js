@@ -19,7 +19,9 @@ function inUse(e) {
 }
 
 // Pure rule. sig: { status, signer } from the worker.
+// No answer about the signature (busy worker, timeout) is not "unsigned": judge again on the next look.
 function judge(p, sig, mode) {
+  if (!sig || !sig.status || sig.status === 'Unknown') return 'retry';
   const valid = sig && sig.status === 'Valid';
   const userDir = USER_WRITABLE.test(p);
   if (!valid && userDir) return mode === 'audit' ? 'danger' : 'kill';
@@ -37,9 +39,10 @@ function createCamGuard(worker) {
   async function onStart(e) {
     const key = e.cap + '|' + lower(e.path);
     const firstEver = !state.camSeen[key];
-    if (firstEver) { state.camSeen[key] = new Date().toISOString(); saveState(); }
-    let sig = null; try { sig = await worker.call('sig', { path: e.path }, 10000); } catch { }
+    let sig = null; try { sig = await worker.call('sig', { path: e.path }, 15000); } catch { }
     const verdict = judge(e.path, sig, settings.mode);
+    if (verdict === 'retry') return false;
+    if (firstEver) { state.camSeen[key] = new Date().toISOString(); saveState(); }
     const name = path.win32.basename(e.path);
     const base = { cap: e.cap, process: e.path, signature: sig && sig.status, signer: sig && sig.signer, firstEver };
     if (verdict === 'kill') {
@@ -48,7 +51,7 @@ function createCamGuard(worker) {
       const ar = `برنامج مش موقّع (${name}) من فولدر المستخدم شغّل ${AR[e.cap]} من غير ما تعرف. ده أسلوب برامج التجسس والتحكم عن بعد، فـ K Guard قفله`;
       const ev = record('privacy', 'critical', { action: 'killed', ...base, killed, reasons: [{ code: 'SPY_' + e.cap.toUpperCase(), ar }] });
       bus.emit('alert', { kind: 'privacy', event: ev, title: `K Guard قفل برنامج بيتجسس عليك بـ${AR[e.cap]}`, body: ar });
-    } else if (verdict === 'danger') {
+    } else if (verdict === 'danger' && firstEver) {
       const ar = `برنامج مش موقّع (${name}) شغّل ${AR[e.cap]}. لو إنت اللي فتحته عادي، لو لأ اقفله فورًا`;
       const ev = record('privacy', 'danger', { action: 'unsigned-use', ...base, reasons: [{ code: 'UNSIGNED_' + e.cap.toUpperCase(), ar }] });
       bus.emit('alert', { kind: 'privacy', event: ev, title: `برنامج مش معروف شغّل ${AR[e.cap]}`, body: ar });
@@ -57,11 +60,18 @@ function createCamGuard(worker) {
       const ev = record('privacy', 'warn', { action: 'first-use', ...base, reasons: [{ code: 'FIRST_USE', ar }] });
       bus.emit('alert', { kind: 'privacy', event: ev, title: `${name} شغّل ${AR[e.cap]}`, body: ar });
     } else {
-      record('privacy', 'info', { action: 'used', ...base });
+      record('privacy', verdict === 'danger' ? 'warn' : 'info', { action: 'used', ...base });
     }
+    return true;
   }
 
+  let running = false;
   async function tick() {
+    if (running) return;
+    running = true;
+    try { await look(); } finally { running = false; }
+  }
+  async function look() {
     let list; try { list = [].concat(await worker.call('capuse', {}, 10000) || []); } catch { return; }
     const now = new Set();
     for (const e of list) {
@@ -71,8 +81,9 @@ function createCamGuard(worker) {
       if (active.get(key) === e.start) continue; // same session, already judged
       active.set(key, e.start);
       // At start-up, programs already using the camera are only noted, unless they look like spyware.
-      if (first) { let sig = null; try { sig = await worker.call('sig', { path: e.path }, 10000); } catch { } const v = judge(e.path, sig, settings.mode); if (v !== 'kill' && v !== 'danger') continue; }
-      await onStart(e).catch((err) => record('engine', 'warn', { message: 'camguard: ' + err.message }));
+      if (first) { let sig = null; try { sig = await worker.call('sig', { path: e.path }, 15000); } catch { } const v = judge(e.path, sig, settings.mode); if (v === 'retry') { active.delete(key); continue; } if (v !== 'kill' && v !== 'danger') continue; }
+      const done = await onStart(e).catch((err) => { record('engine', 'warn', { message: 'camguard: ' + err.message }); return true; });
+      if (!done) active.delete(key); // signature unknown: look again next tick
     }
     for (const k of [...active.keys()]) if (!now.has(k)) active.delete(k);
     first = false;
@@ -82,7 +93,7 @@ function createCamGuard(worker) {
   return {
     tick,
     start() { if (!timer) { tick().catch(() => {}); timer = setInterval(() => tick().catch(() => {}), 5000); } },
-    stop() { clearInterval(timer); timer = null; }
+    stop() { clearInterval(timer); timer = null; if (worker.stop) worker.stop(); }
   };
 }
 

@@ -18,7 +18,7 @@ const vault = require('./lib/vault');
 const breach = require('./lib/breach');
 const lanscan = require('./lib/lanscan');
 const firewall = require('./lib/firewall').createFirewall();
-const camguard = require('./lib/camguard').createCamGuard(ps.slow);
+const camguard = require('./lib/camguard').createCamGuard(new ps.Worker()); // own worker: ps.slow can be busy for minutes
 const updater = require('./lib/updater');
 
 const PORT = Number(process.env.KG_PORT || 17660);
@@ -85,7 +85,25 @@ function watchDefender() {
 }
 
 // ---------- actions the dashboard can ask for ----------
+// K Vault session secret. The dashboard token is in a user-readable file, so any program running as the user could
+// call the API. Reading or changing vault entries also needs this secret, which exists only in this process and in
+// the page that typed the master password (a JS variable, never stored). A new unlock makes a new one.
+let vaultSession = null;
+function newVaultSession() { vaultSession = crypto.randomBytes(32).toString('hex'); return vaultSession; }
+const VAULT_GUARDED = new Set(['vault-list', 'vault-get', 'vault-add', 'vault-update', 'vault-remove', 'vault-import', 'vault-autolock', 'vault-breach', 'vault-audit']);
+function vaultSessionOk(s) {
+  if (!vaultSession || typeof s !== 'string' || s.length !== vaultSession.length) return false;
+  return crypto.timingSafeEqual(Buffer.from(s), Buffer.from(vaultSession));
+}
+
 async function action(name, args = {}) {
+  if (VAULT_GUARDED.has(name)) {
+    if (!vault.isUnlocked()) vaultSession = null;
+    if (!vaultSessionOk(args && args.s)) {
+      if (vault.isUnlocked()) record('vault', 'warn', { action: 'session-refused', what: name, reasons: [{ code: 'VAULT_SESSION', ar: 'طلب لقراءة الخزنة من غير الصفحة اللي فتحتها، واترفض' }] });
+      throw new Error('vault-locked');
+    }
+  }
   switch (name) {
     case 'scan': lastScan = await scan.run({ extraFolders: settings.extraScanFolders || [] }); return lastScan;
     case 'disable-wsh': await ps.slow.call('disableWsh'); record('fix', 'info', { action: 'wsh-disabled-user' }); return { ok: true };
@@ -119,9 +137,9 @@ async function action(name, args = {}) {
     }
     // ----- K Vault (password manager). Passwords never go to record() or a log; errors are short codes. -----
     case 'vault-status': return vault.status();
-    case 'vault-create': return vault.create(String(args.master || ''));
-    case 'vault-unlock': return vault.unlock(String(args.master || ''));
-    case 'vault-lock': return vault.lock('user');
+    case 'vault-create': { const r = await vault.create(String(args.master || '')); if (r.ok) r.session = newVaultSession(); return r; }
+    case 'vault-unlock': { const r = await vault.unlock(String(args.master || '')); if (r.ok) r.session = newVaultSession(); return r; }
+    case 'vault-lock': vaultSession = null; return vault.lock('user');
     case 'vault-list': return vault.list();
     case 'vault-get': return vault.get(String(args.id || ''));
     case 'vault-add': return vault.add(args.entry || {});
@@ -136,7 +154,7 @@ async function action(name, args = {}) {
       const s = vault.session(); if (!s) throw new Error('vault-locked');
       return breach.weakAndReused(s.secrets());
     }
-    case 'browser-lockdown': return vault.lockDownBrowsers();
+    case 'browser-lockdown': { const r = await runElevated('elevate', ['-Action', 'BrowserLockdown']); return { ok: r.code === 0, declined: r.declined }; }
     // ----- network -----
     case 'lan-scan': lastLan = await lanscan.run({ timeoutMs: 60000 }); try { writeJson(path.join(DATA_DIR, 'last-lan-scan.json'), lastLan); } catch { } return lastLan;
     case 'lan-last': return lastLan;
@@ -177,7 +195,7 @@ async function action(name, args = {}) {
 function runElevated(script, args) {
   const report = path.join(DATA_DIR, `elevated-${script}-${Date.now()}.json`);
   const file = path.join(ROOT, 'engine', 'ps', script + '.ps1');
-  const q = (s) => "'" + String(s).replace(/'/g, "''") + "'";
+  const q = (s) => "'" + String(s).replace(/['‘-‛]/g, (c) => c + c) + "'";
   const argList = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', file, ...args, '-Report', report].map((a) => q(/\s/.test(a) ? `"${a}"` : a)).join(',');
   const cmd = `try { $p = Start-Process -FilePath powershell.exe -ArgumentList ${argList} -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ErrorAction Stop; exit $p.ExitCode } catch { exit 99 }`;
   return new Promise((resolve) => {
