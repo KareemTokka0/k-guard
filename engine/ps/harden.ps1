@@ -123,6 +123,13 @@ if ($Mode -eq 'Apply') {
   # Windows Script Host off for the whole machine: .vbs/.vbe/.js no longer run on a double-click or from Run keys.
   try { New-Item 'HKLM:\Software\Microsoft\Windows Script Host\Settings' -Force | Out-Null; Set-ItemProperty 'HKLM:\Software\Microsoft\Windows Script Host\Settings' -Name Enabled -Value 0 -Type DWord; Step 'wsh' 'ok' 'disabled' } catch { Step 'wsh' 'failed' $_.Exception.Message }
   try { Set-NetFirewallProfile -Profile Domain, Private, Public -Enabled True; Step 'firewall' 'ok' 'all profiles on' } catch { Step 'firewall' 'failed' $_.Exception.Message }
+  # Windows Sandbox (Pro/Enterprise) for "try it in Sandbox". Needs CPU virtualisation; takes effect after a restart.
+  # A failure here is reported as 'skipped', never as a failed hardening step.
+  try {
+    $f = Get-WindowsOptionalFeature -Online -FeatureName Containers-DisposableClientVM -ErrorAction Stop
+    if ($f.State -eq 'Enabled') { Step 'sandbox' 'ok' 'already enabled' }
+    else { $r = Enable-WindowsOptionalFeature -Online -FeatureName Containers-DisposableClientVM -All -NoRestart -ErrorAction Stop; Step 'sandbox' 'ok' ("enabled, restart needed: " + $r.RestartNeeded) }
+  } catch { Step 'sandbox' 'skipped' $_.Exception.Message }
 
   # Credential-file auditing for the system service.
   try { auditpol /set /subcategory:"{0CCE921D-69AE-11D9-BED3-505054503030}" /success:enable | Out-Null; if ($LASTEXITCODE -ne 0) { throw "auditpol exit $LASTEXITCODE" }; Step 'audit-filesystem' 'ok' 'success auditing on' } catch { Step 'audit-filesystem' 'failed' $_.Exception.Message }
