@@ -1,0 +1,104 @@
+'use strict';
+// Shared paths, settings, the event log and small helpers used by every module.
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+const crypto = require('crypto');
+const { EventEmitter } = require('events');
+
+const VERSION = '0.1.0';
+const ROOT = path.resolve(__dirname, '..', '..');
+const ENGINE = path.join(ROOT, 'engine');
+const DATA_DIR = process.env.KG_DATA || path.join(process.env.LOCALAPPDATA || os.homedir(), 'K Guard');
+const QUARANTINE = path.join(DATA_DIR, 'Quarantine');
+const EVENTS = path.join(DATA_DIR, 'events.jsonl');
+const STATE = path.join(DATA_DIR, 'state.json');
+const SETTINGS = path.join(DATA_DIR, 'settings.json');
+for (const d of [DATA_DIR, QUARANTINE]) fs.mkdirSync(d, { recursive: true });
+
+const threats = JSON.parse(fs.readFileSync(path.join(ENGINE, 'data', 'threats.json'), 'utf8'));
+
+const bus = new EventEmitter();
+bus.setMaxListeners(50);
+
+const DEFAULT_SETTINGS = {
+  // Folders whose new archives and executables are inspected the moment they land.
+  watchDownloads: [path.join(os.homedir(), 'Downloads'), path.join(os.homedir(), 'Desktop')],
+  // strict: suspend and ask; audit: only record (used by tests and the first days on a new PC).
+  mode: 'strict',
+  // Seconds a suspended program waits for an answer before it is killed.
+  decisionTimeout: 120,
+  // Seconds the "run it anyway" button stays disabled, so the choice is made deliberately.
+  allowDelay: 8,
+  quarantineCritical: true,
+  removeMaliciousPersistence: true,
+  testAutoAnswer: process.env.KG_TEST_ANSWER || ''
+};
+
+function readJson(file, fallback) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
+}
+function writeJson(file, value) {
+  const tmp = file + '.' + process.pid + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(value, null, 2));
+  fs.renameSync(tmp, file);
+}
+
+const settings = Object.assign({}, DEFAULT_SETTINGS, readJson(SETTINGS, {}));
+function saveSettings(patch) { Object.assign(settings, patch); writeJson(SETTINGS, settings); }
+
+const state = Object.assign({ trusted: [], persistenceBaseline: null, alerts: 0 }, readJson(STATE, {}));
+function saveState() { writeJson(STATE, state); }
+
+// Every finding goes to events.jsonl (one JSON object per line) and to the in-process bus for the dashboard.
+let seq = 0;
+function record(type, severity, data) {
+  const ev = { id: Date.now().toString(36) + '-' + (++seq), time: new Date().toISOString(), type, severity, ...data };
+  try {
+    const st = fs.existsSync(EVENTS) ? fs.statSync(EVENTS) : null;
+    if (st && st.size > 20 * 1024 * 1024) fs.renameSync(EVENTS, EVENTS + '.1');
+    fs.appendFileSync(EVENTS, JSON.stringify(ev) + '\n');
+  } catch { /* the log must never stop protection */ }
+  bus.emit('event', ev);
+  return ev;
+}
+
+function recentEvents(limit = 200) {
+  try {
+    const lines = fs.readFileSync(EVENTS, 'utf8').trim().split('\n');
+    return lines.slice(-limit).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean).reverse();
+  } catch { return []; }
+}
+
+const lower = (s) => String(s || '').toLowerCase();
+const regexList = (list) => list.map((p) => new RegExp(p, 'i'));
+const sha256File = (file) => new Promise((resolve, reject) => {
+  const h = crypto.createHash('sha256');
+  fs.createReadStream(file).on('error', reject).on('data', (c) => h.update(c)).on('end', () => resolve(h.digest('hex')));
+});
+
+// Shannon entropy (bits per byte) of a sample of the file: packed or encrypted payloads sit near 8.
+function entropyOf(buf) {
+  if (!buf.length) return 0;
+  const counts = new Array(256).fill(0);
+  for (const b of buf) counts[b]++;
+  let e = 0;
+  for (const c of counts) if (c) { const p = c / buf.length; e -= p * Math.log2(p); }
+  return e;
+}
+function sampleEntropy(file, size) {
+  const fd = fs.openSync(file, 'r');
+  try {
+    const st = fs.fstatSync(fd);
+    const len = Math.min(size || 1024 * 1024, st.size);
+    const buf = Buffer.alloc(len);
+    // Middle of the file: headers are low-entropy, and padding usually sits at the end.
+    fs.readSync(fd, buf, 0, len, Math.max(0, Math.floor(st.size / 2 - len / 2)));
+    return entropyOf(buf);
+  } finally { fs.closeSync(fd); }
+}
+
+module.exports = {
+  VERSION, ROOT, ENGINE, DATA_DIR, QUARANTINE, EVENTS, threats, bus, settings, saveSettings, state, saveState,
+  record, recentEvents, readJson, writeJson, lower, regexList, sha256File, entropyOf, sampleEntropy
+};

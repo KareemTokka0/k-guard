@@ -1,0 +1,205 @@
+'use strict';
+// Process guard: sees every new process (engine/ps/watch-proc.ps1), keeps its family tree, and acts:
+//  - ask:  freeze a program started from inside an archive or a risky download, then ask the user;
+//  - kill: end the whole tree at once for chains no legitimate program makes (tampered or relocated MSBuild,
+//          headless consoles, scripts running from AppData, LOLBins started by a program that came from an archive).
+const { spawn } = require('child_process');
+const path = require('path');
+const fs = require('fs');
+const { threats, lower, regexList, record, settings, state, saveState, bus } = require('./core');
+const { urgent, arr, PS, psArgs } = require('./ps');
+const { readZone, sourceRisk } = require('./reputation');
+const decide = require('./decide');
+const quarantine = require('./quarantine');
+
+const ARCHIVE_TEMP = regexList(threats.archiveTempPathPatterns);
+const LOLBINS = new Set(threats.lolbins);
+const DOTNET_HOME = threats.dotnetToolsHome.map(lower);
+const HOME = lower(process.env.USERPROFILE || '');
+const LOCAL = lower(process.env.LOCALAPPDATA || '');
+const ROAMING = lower(process.env.APPDATA || '');
+const TEMP = lower(process.env.TEMP || '');
+const DOWNLOAD_DIRS = () => settings.watchDownloads.map(lower);
+const ownPids = new Set([process.pid]);
+
+const procs = new Map(); // pid -> { pid, ppid, name, path, cmdline, created, taint, chain[] }
+const MAX = 4000;
+
+function inUserSpace(p) { const l = lower(p); return !!l && (l.startsWith(LOCAL) || l.startsWith(ROAMING) || l.startsWith(TEMP) || l.startsWith(HOME + '\\downloads') || l.startsWith(HOME + '\\desktop') || l.startsWith('c:\\users\\public') || l.startsWith('c:\\programdata')); }
+const isArchiveTemp = (p) => !!p && ARCHIVE_TEMP.some((r) => r.test(lower(p)));
+const inDownloads = (p) => !!p && DOWNLOAD_DIRS().some((d) => lower(p).startsWith(d + '\\'));
+const base = (n) => lower(path.basename(n || ''));
+const trustedHash = (h) => state.trusted.some((t) => t.sha256 === h);
+
+function lineage(pid, depth = 8) {
+  const out = []; let cur = procs.get(pid); const seen = new Set();
+  while (cur && depth-- > 0 && !seen.has(cur.pid)) { out.push(cur); seen.add(cur.pid); cur = procs.get(cur.ppid); }
+  return out;
+}
+function taintedAncestor(p) { return lineage(p.ppid).find((a) => a.taint); }
+
+// Everything that makes a process suspicious, with Arabic explanations for the alert window.
+function assess(p) {
+  const name = base(p.name || p.path);
+  const lp = lower(p.path);
+  const cmd = lower(p.cmdline);
+  const reasons = [];
+  let action = null; // 'ask' | 'kill'
+  const tainted = taintedAncestor(p);
+
+  if (isArchiveTemp(p.path)) {
+    reasons.push({ code: 'ARCHIVE_EXEC', ar: 'البرنامج ده بيشتغل من جوه ملف مضغوط (zip أو rar أو 7z) من غير ما يتسطّب، ودي بالظبط الطريقة اللي اتسرقت بيها باسورداتك في أكتوبر' });
+    action = 'ask';
+  } else if (inDownloads(p.path) && /\.(exe|scr|com|pif)$/i.test(lp)) {
+    const z = readZone(p.path);
+    const src = sourceRisk(z);
+    if (src) { reasons.push({ code: src.code, ar: src.ar }); action = 'ask'; }
+    else if (z.hasMotw && z.zone >= 3) { reasons.push({ code: 'DOWNLOADED_EXEC', ar: `برنامج نازل من النت${z.hostUrl ? ' (' + safeHost(z.hostUrl) + ')' : ''} وبيشتغل من فولدر التنزيلات` }); action = 'check'; }
+  }
+
+  if (name === 'msbuild.exe' && lp && !DOTNET_HOME.some((h) => lp.startsWith(h))) {
+    reasons.push({ code: 'MSBUILD_RELOCATED', ar: 'نسخة من MSBuild (أداة مايكروسوفت للمبرمجين) شغالة من برّه مكانها الطبيعي. ده بالظبط اللي برنامج سرقة الباسوردات عمله على جهازك' });
+    action = 'kill';
+  }
+  if (name === 'conhost.exe' && /--headless/.test(cmd)) {
+    reasons.push({ code: 'HEADLESS_CONSOLE', ar: 'نافذة أوامر مخفية (conhost --headless)، ودي حيلة برامج التحميل الخبيثة عشان تشتغل من غير ما تشوفها' });
+    action = 'kill';
+  }
+  if ((name === 'wscript.exe' || name === 'cscript.exe' || name === 'mshta.exe') && /\.(vbe|vbs|js|jse|wsf|hta)\b/.test(cmd) && (cmd.includes(ROAMING) || cmd.includes(LOCAL) || cmd.includes(TEMP) || /\\appdata\\/.test(cmd) || /\\programdata\\/.test(cmd) || /\\users\\public\\/.test(cmd))) {
+    reasons.push({ code: 'SCRIPT_FROM_APPDATA', ar: 'سكربت (vbs أو js أو hta) بيشتغل من فولدرات البرامج المخفية، وده أسلوب برامج التجسس للتشغيل التلقائي' });
+    action = 'kill';
+  }
+  if (name === 'forfiles.exe' && /\/c\b/.test(cmd)) {
+    reasons.push({ code: 'FORFILES_LAUNCH', ar: 'أداة forfiles بتستخدم عشان تشغّل برنامج بطريقة ملتوية، وده جزء معروف من حملة RenEngine' });
+    action = action === 'kill' ? 'kill' : (tainted ? 'kill' : 'ask');
+  }
+  if ((name === 'chrome.exe' || name === 'msedge.exe' || name === 'brave.exe') && /--remote-debugging-port|--remote-debugging-pipe/.test(cmd)) {
+    const parent = procs.get(p.ppid);
+    const pname = parent ? base(parent.name) : '';
+    if (!['chrome.exe', 'msedge.exe', 'explorer.exe', 'brave.exe'].includes(pname)) {
+      reasons.push({ code: 'BROWSER_DEBUG', ar: 'برنامج تاني فتح المتصفح بوضع "التحكم عن بعد"، ودي أشهر طريقة لسرقة الكوكيز والباسوردات من Chrome الجديد' });
+      action = tainted || (parent && inUserSpace(parent.path) && !isDevTool(parent)) ? 'kill' : (action || 'ask');
+    }
+  }
+  if (tainted) {
+    if (LOLBINS.has(name) && !['msiexec.exe', 'conhost.exe'].includes(name)) {
+      reasons.push({ code: 'TAINTED_LOLBIN', ar: `برنامج جاي من ملف مضغوط شغّل أداة نظام (${p.name}) بيستخدمها الهاكرز عشان يستخبوا ورا ويندوز` });
+      action = 'kill';
+    }
+    if (['python.exe', 'pythonw.exe', 'renpy.exe'].includes(name) || /renpy/.test(lp)) {
+      reasons.push({ code: 'TAINTED_SCRIPT_ENGINE', ar: 'ملف التسطيب شغّل محرك Python/Ren\'Py، وده بداية سلسلة RenEngine اللي بتسرق الباسوردات' });
+      action = action || 'kill';
+    }
+    if ((name === 'cmd.exe' || name === 'powershell.exe' || name === 'pwsh.exe') && (/-enc|-e\s+[a-z0-9+/=]{40,}|frombase64|iex|invoke-expression|downloadstring|bitsadmin|certutil|-w(indowstyle)?\s+h(idden)?/.test(cmd))) {
+      reasons.push({ code: 'TAINTED_HIDDEN_SHELL', ar: 'البرنامج شغّل أوامر مخفية أو متشفرة في الخلفية' });
+      action = 'kill';
+    }
+  }
+  return { reasons, action, tainted };
+}
+
+const safeHost = (u) => { try { return new URL(u).hostname; } catch { return u; } };
+function isDevTool(p) {
+  const lp = lower(p.path);
+  return lp.includes('\\claude-data\\') || lp.includes('\\k guard\\bin\\') || lp.includes('\\kareem downloader\\') || lp.includes('\\programs\\k downloader\\') || lp.includes('\\windowsapps\\claude_');
+}
+
+async function onProcess(p) {
+  if (!p.pid || ownPids.has(p.pid) || ownPids.has(p.ppid)) { if (ownPids.has(p.ppid)) ownPids.add(p.pid); return; }
+  procs.set(p.pid, p);
+  if (procs.size > MAX) { const first = procs.keys().next().value; procs.delete(first); }
+  const a = assess(p);
+  if (!a.reasons.length) { if (a.tainted) p.taint = a.tainted.taint; return; }
+  if (isArchiveTemp(p.path) || a.reasons.some((r) => r.code === 'RISKY_SOURCE' || r.code === 'SUSPICIOUS_SOURCE')) p.taint = { root: p.pid, why: a.reasons[0].code };
+  else if (a.tainted) p.taint = a.tainted.taint;
+
+  if (a.action === 'kill') return killChain(p, a);
+  if (a.action === 'ask' || a.action === 'check') return askAbout(p, a);
+}
+
+async function sigOf(file) { try { return await urgent.call('sig', { path: file }, 10000); } catch { return { status: 'Unknown' }; } }
+
+async function killChain(p, a) {
+  // Kill from the start of the chain (the program that came out of the archive), not just the last link.
+  const rootPid = a.tainted && a.tainted.taint ? a.tainted.taint.root : p.pid;
+  const root = procs.get(rootPid) || a.tainted || p;
+  const audit = settings.mode === 'audit';
+  let killed = [];
+  if (!audit) {
+    try { killed = arr(await urgent.call('kill', { pid: root.pid, tree: true })); } catch { /* already gone */ }
+    if (root.pid !== p.pid) { try { killed = killed.concat(arr(await urgent.call('kill', { pid: p.pid, tree: true }))); } catch { } }
+  }
+  const files = [...new Set([p.path, root.path].filter((f) => f && inUserSpace(f)))];
+  const q = [];
+  if (!audit && settings.quarantineCritical) for (const f of files) { const r = await quarantine.put(f, a.reasons.map((x) => x.code).join(',')); if (r) q.push(r); }
+  const ev = record('process', 'critical', {
+    action: audit ? 'audit' : 'killed', pid: p.pid, name: p.name, path: p.path, cmdline: p.cmdline,
+    root: { pid: root.pid, name: root.name, path: root.path }, killed, quarantined: q.map((x) => x.id), reasons: a.reasons
+  });
+  bus.emit('alert', { kind: 'killed', event: ev, title: 'K Guard وقّف هجوم', body: a.reasons[0].ar });
+}
+
+async function askAbout(p, a) {
+  // Freeze first, think second: a suspended program can't steal anything while we check its signature.
+  const audit = settings.mode === 'audit';
+  let frozen = [];
+  if (!audit) { try { frozen = arr(await urgent.call('suspend', { pid: p.pid, tree: true }, 5000)); } catch { } }
+  const sig = p.path ? await sigOf(p.path) : { status: 'Unknown' };
+  let sha = null; try { sha = p.path ? await require('./core').sha256File(p.path) : null; } catch { }
+  if (sha && trustedHash(sha)) { await resume(frozen); record('process', 'info', { action: 'trusted', pid: p.pid, path: p.path, sha256: sha }); return; }
+
+  const signedOk = sig.status === 'Valid';
+  if (a.action === 'check' && signedOk) { await resume(frozen); record('process', 'info', { action: 'allowed-signed', pid: p.pid, path: p.path, signer: sig.signer, reasons: a.reasons }); return; }
+  if (signedOk && !a.reasons.some((r) => r.code === 'RISKY_SOURCE')) {
+    await resume(frozen);
+    record('process', 'info', { action: 'allowed-signed', pid: p.pid, path: p.path, signer: sig.signer, reasons: a.reasons });
+    return;
+  }
+  const reasons = a.reasons.slice();
+  if (sig.status === 'HashMismatch') reasons.push({ code: 'TAMPERED_SIGNATURE', ar: 'توقيع البرنامج متلعب فيه: حد عدّل برنامج أصلي وحط فيه حاجة' });
+  else if (!signedOk) reasons.push({ code: 'UNSIGNED', ar: 'البرنامج مش موقّع من أي شركة، فمفيش حد معروف مسؤول عنه' });
+  else reasons.push({ code: 'SIGNED', ar: `البرنامج موقّع من ${sig.signer}، بس مصدره خطر` });
+  if (audit) { record('process', 'warn', { action: 'audit', pid: p.pid, path: p.path, reasons, signature: sig.status }); return; }
+
+  const answer = await decide.ask({
+    kind: 'process', severity: sig.status === 'HashMismatch' ? 'critical' : 'danger',
+    title: 'K Guard وقّف برنامج قبل ما يشتغل',
+    file: p.path, name: path.basename(p.path || p.name || ''), reasons, sha256: sha, signature: sig
+  });
+  if (answer === 'allow') {
+    await resume(frozen);
+    if (sha) { state.trusted.push({ sha256: sha, path: p.path, time: new Date().toISOString() }); saveState(); }
+    record('process', 'warn', { action: 'user-allowed', pid: p.pid, path: p.path, sha256: sha, reasons });
+  } else {
+    let killed = []; try { killed = arr(await urgent.call('kill', { pid: p.pid, tree: true })); } catch { }
+    record('process', 'danger', { action: 'blocked', answer, pid: p.pid, path: p.path, sha256: sha, killed, reasons });
+    bus.emit('alert', { kind: 'blocked', title: 'K Guard منع برنامج', body: path.basename(p.path || '') });
+  }
+}
+
+async function resume(pids) { if (pids && pids.length) { try { await urgent.call('resume', { pids }); } catch { } } }
+
+let watcher = null;
+function start() {
+  const child = spawn(PS, psArgs('watch-proc.ps1'), { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  watcher = child; ownPids.add(child.pid);
+  let buf = '';
+  child.stdout.setEncoding('utf8');
+  child.stdout.on('data', (d) => {
+    buf += d; let i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+      if (!line) continue;
+      let m; try { m = JSON.parse(line); } catch { continue; }
+      if (m.type === 'proc') onProcess(m).catch((e) => record('engine', 'error', { message: 'procguard: ' + e.message }));
+      else if (m.type === 'ready') { record('engine', 'info', { message: 'process watcher ready', mode: m.mode }); bus.emit('procwatch-ready', m.mode); }
+    }
+  });
+  child.on('exit', (code) => { watcher = null; if (!stopped) { record('engine', 'warn', { message: 'process watcher restarted', code }); setTimeout(start, 1000); } });
+  if (urgent.child) ownPids.add(urgent.child.pid);
+}
+let stopped = false;
+function stop() { stopped = true; if (watcher) watcher.kill(); }
+function addOwnPid(pid) { if (pid) ownPids.add(pid); }
+
+module.exports = { start, stop, onProcess, assess, procs, addOwnPid, isArchiveTemp };
