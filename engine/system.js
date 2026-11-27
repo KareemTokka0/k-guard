@@ -115,6 +115,7 @@ function profileArgs() {
   return a;
 }
 
+const LSASS_RULE = '9e6c4e1f-7d60-472f-ba1a-a39ef669e4b2';
 async function autoTrust(id, d) {
   // Event fields (Defender provider manifest): 1121 ASR block -> Path = the blocked file, Process Name = the
   // process that triggered it; 1123 CFA block -> Path = the protected file, Process Name = the program that tried to
@@ -131,6 +132,10 @@ async function autoTrust(id, d) {
     const ps = kind === 'asr' ? `Add-MpPreference -AttackSurfaceReductionOnlyExclusions '${file.replace(/'/g, "''")}'` : `Add-MpPreference -ControlledFolderAccessAllowedApplications '${file.replace(/'/g, "''")}'`;
     await runPs(['-NoProfile', '-Command', ps]);
     log('protection', 'info', { action: 'auto-trusted', kind, file, signer, target: id === 1123 ? d.Path : d['Process Name'] });
+  } else if (kind === 'asr' && lower(d.ID || '') === LSASS_RULE && /^c:\\windows\\system32\\[^\\]+\.exe$/i.test(file) && sig && sig.status === 'Valid' && /^Microsoft Windows/.test(signer || '')) {
+    // Windows' own services (svchost, WmiPrvSE) open LSASS all day; Microsoft documents these blocks as harmless
+    // noise. Only kept as info so the feed shows real blocks.
+    log('protection', 'info', { action: 'asr-noise', file, rule: d.ID, target: d['Process Name'] });
   } else {
     log('protection', 'warn', { action: kind + '-blocked', file, signer, signature: sig && sig.status, rule: d.ID, target: id === 1123 ? d.Path : d['Process Name'], reasons: [{ code: kind === 'asr' ? 'ASR_BLOCK' : 'CFA_BLOCK', ar: kind === 'asr' ? `Defender منع ${path.basename(file)} بقاعدة حماية متقدمة` : `Defender منع ${path.basename(file)} من تعديل ملفات في فولدر محمي` }] });
   }
@@ -145,14 +150,14 @@ function onDefender(id, d) {
 }
 
 // ---------- 5. ransomware bait ----------
-// canaries.ps1 plants hidden decoys with a write/delete audit rule; Windows logs 4663 when anything changes one.
+// canaries.ps1 plants visible decoys (CFA would block hiding them) with a write/delete audit rule; Windows logs 4663 when anything changes one.
 // Encrypting, renaming or deleting a decoy is what ransomware does first, so that program is killed at once.
 const CANARY_LIST = path.join(DATA_DIR, 'canaries.json');
 let canaries = new Set();
 let restoringUntil = 0;
 const loadCanaries = () => { canaries = new Set(arr(readJson(CANARY_LIST, [])).map(lower)); };
 // Names sort first and last in a folder, the two ends ransomware usually starts from. No Desktop: decoys there
-// would show as icons if hidden files are visible.
+// would show as icons.
 const CANARY_NAMES = ['!!! K Guard - do not touch.docx', 'zzz K Guard - do not touch.xlsx'];
 const CANARY_BODY = 'K Guard ransomware bait. If this file changes, the program that changed it is stopped.\r\n' + 'K'.repeat(4096);
 function canaryPaths(inst) {
@@ -171,7 +176,7 @@ async function plantCanaries(reason) {
       try {
         let same = false; try { same = fs.readFileSync(f, 'utf8') === CANARY_BODY; } catch { }
         if (!same) {
-          // A hidden file cannot be replaced with a plain create on Windows: open the existing one and truncate it.
+          // Rewrite in place (a hidden or read-only copy cannot be replaced by a plain create): open the existing one and truncate it.
           if (fs.existsSync(f)) { const fd = fs.openSync(f, 'r+'); fs.ftruncateSync(fd, 0); fs.writeSync(fd, CANARY_BODY, 0); fs.closeSync(fd); }
           else fs.writeFileSync(f, CANARY_BODY);
         }
@@ -210,7 +215,7 @@ async function onCanaryTouch(d) {
   const q = /^c:\\(windows|program files|programdata\\microsoft\\)/i.test(proc) || signedRuntime ? null : await require('./lib/quarantine').put(proc, 'ransomware');
   log('ransomware', 'critical', {
     action: 'killed', file: d.ObjectName, process: proc, pid, killed, quarantined: q && q.id, signature: sig && sig.status, user: d.SubjectUserName,
-    reasons: [{ code: 'RANSOMWARE_BAIT', ar: `البرنامج ده (${path.basename(proc)}) حاول يغيّر أو يمسح ملف طُعم مخفي K Guard حاطه عشان يمسك برامج الفدية. ده أول حاجة برامج تشفير الملفات بتعملها، فـ K Guard قتله فورًا قبل ما يكمّل على ملفاتك` }]
+    reasons: [{ code: 'RANSOMWARE_BAIT', ar: `البرنامج ده (${path.basename(proc)}) حاول يغيّر أو يمسح ملف طُعم K Guard حاطه عشان يمسك برامج الفدية. ده أول حاجة برامج تشفير الملفات بتعملها، فـ K Guard قتله فورًا قبل ما يكمّل على ملفاتك` }]
   });
   setTimeout(() => plantCanaries('after-attack').catch(() => {}), 3000);
 }
@@ -230,6 +235,19 @@ function watchdog() {
       log('engine', 'warn', { action: 'agent-restarted', lastBeat: hb && hb.time });
     }
   });
+}
+
+// ---------- 6. net guard (smart outbound firewall) ----------
+// Its own PowerShell worker, so reading the connection table every few seconds never delays a credential kill.
+const NET_STATS = path.join(DATA_DIR, 'netguard-stats.json');
+function startNetGuard() {
+  const { Worker } = require('./lib/ps');
+  const { createNetGuard } = require('./lib/netguard');
+  const { createFirewall } = require('./lib/firewall');
+  const ng = createNetGuard({ worker: new Worker(), log, firewall: createFirewall() });
+  setInterval(() => ng.tick().catch(() => {}), 4000);
+  setInterval(() => { try { writeJson(NET_STATS, { time: new Date().toISOString(), ...ng.stats() }); ng.flush(); } catch { } }, 60000);
+  return ng;
 }
 
 // ---------- main ----------
@@ -281,6 +299,8 @@ function main() {
   loadCanaries();
   setTimeout(() => plantCanaries('start').catch(() => {}), 40000);
   setInterval(() => plantCanaries('periodic').catch(() => {}), 30 * 60000);
+  // Net guard: after the start-up rush, so the first minute (warm-up) sees the programs already online.
+  setTimeout(() => { try { startNetGuard(); log('engine', 'info', { message: 'net guard watching' }); } catch (e) { log('engine', 'error', { message: 'net guard: ' + e.message }); } }, 25000);
 }
 
 if (require.main === module) main();

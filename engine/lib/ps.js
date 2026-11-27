@@ -52,4 +52,4 @@ const urgent = new Worker();
 const slow = new Worker();
 const arr = (x) => (x == null ? [] : Array.isArray(x) ? x : [x]);
 
-module.exports = { urgent, slow, arr, PS, psArgs };
+module.exports = { urgent, slow, arr, PS, psArgs, Worker };

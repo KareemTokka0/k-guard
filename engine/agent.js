@@ -14,6 +14,10 @@ const persist = require('./lib/persist');
 const scan = require('./lib/scan');
 const quarantine = require('./lib/quarantine');
 const decide = require('./lib/decide');
+const vault = require('./lib/vault');
+const breach = require('./lib/breach');
+const lanscan = require('./lib/lanscan');
+const firewall = require('./lib/firewall').createFirewall();
 
 const PORT = Number(process.env.KG_PORT || 17660);
 const TOKEN_FILE = path.join(DATA_DIR, 'dashboard-token.txt');
@@ -22,6 +26,7 @@ const SYS_EVENTS = path.join(process.env.ProgramData || 'C:\\ProgramData', 'K Gu
 const started = new Date().toISOString();
 let lastScan = readJson(path.join(DATA_DIR, 'last-scan.json'), null);
 let procMode = null;
+let lastLan = readJson(path.join(DATA_DIR, 'last-lan-scan.json'), null);
 
 // ---------- alerts: Windows notifications for everything that needs attention ----------
 bus.on('alert', (a) => {
@@ -31,6 +36,7 @@ bus.on('alert', (a) => {
 decide.setSpawnHook((pid) => procguard.addOwnPid(pid));
 
 // ---------- system service events (written by the SYSTEM task) ----------
+const SYS_TITLES = { credential: 'K Guard منع سرقة باسوردات', defender: 'Defender لقى برنامج خبيث', ransomware: 'K Guard وقّف برنامج فدية', network: 'K Guard قطع برنامج بيسرّب بيانات' };
 let sysPos = 0;
 function tailSystemEvents() {
   try {
@@ -43,7 +49,7 @@ function tailSystemEvents() {
     for (const line of buf.toString('utf8').split('\n')) {
       let ev; try { ev = JSON.parse(line); } catch { continue; }
       record(ev.type, ev.severity, { ...ev, fromSystem: true });
-      if (ev.severity === 'critical' || ev.severity === 'danger') bus.emit('alert', { kind: ev.type, title: ev.type === 'credential' ? 'K Guard منع سرقة باسوردات' : ev.type === 'defender' ? 'Defender لقى برنامج خبيث' : 'K Guard رجّع الحماية', body: ((ev.reasons || [])[0] || {}).ar || ev.action });
+      if (ev.severity === 'critical' || ev.severity === 'danger') bus.emit('alert', { kind: ev.type, title: SYS_TITLES[ev.type] || 'K Guard رجّع الحماية', body: ((ev.reasons || [])[0] || {}).ar || ev.action });
     }
   } catch { /* the system service is not installed yet */ }
 }
@@ -94,7 +100,59 @@ async function action(name, args = {}) {
     case 'delete-quarantined': quarantine.remove(args.id); return { ok: true };
     case 'harden': return runElevated('harden', ['-Mode', 'Apply', '-UserHome', process.env.USERPROFILE, '-LocalAppData', process.env.LOCALAPPDATA, '-ProtectFolders', (settings.protectFolders || []).join('|')]);
     case 'unharden': return runElevated('harden', ['-Mode', 'Restore', '-UserHome', process.env.USERPROFILE, '-LocalAppData', process.env.LOCALAPPDATA]);
-    case 'set-mode': if (args.mode === 'audit' || args.mode === 'strict') { if (args.mode === 'audit' && !(await decide.confirmElevated())) return { ok: false }; saveSettings({ mode: args.mode }); record('settings', 'warn', { mode: args.mode }); } return { ok: true, mode: settings.mode };
+    case 'set-mode': {
+      if (args.mode !== 'audit' && args.mode !== 'strict') return { ok: false };
+      if (args.mode === settings.mode) return { ok: true, mode: settings.mode };
+      if (core.INSTALLED) {
+        // The mode lives in an admin-only file, so both directions need Windows' approval.
+        const r = await runElevated('elevate', ['-Action', 'SetMode', '-Mode', args.mode]);
+        if (r.code !== 0) return { ok: false, declined: r.declined };
+      } else {
+        if (args.mode === 'audit' && !(await decide.confirmElevated())) return { ok: false };
+        saveSettings({ mode: args.mode });
+      }
+      record('settings', 'warn', { mode: args.mode });
+      await new Promise((r) => setTimeout(r, 5100)); // policy cache
+      return { ok: true, mode: settings.mode };
+    }
+    // ----- K Vault (password manager). Passwords never go to record() or a log; errors are short codes. -----
+    case 'vault-status': return vault.status();
+    case 'vault-create': return vault.create(String(args.master || ''));
+    case 'vault-unlock': return vault.unlock(String(args.master || ''));
+    case 'vault-lock': return vault.lock('user');
+    case 'vault-list': return vault.list();
+    case 'vault-get': return vault.get(String(args.id || ''));
+    case 'vault-add': return vault.add(args.entry || {});
+    case 'vault-update': return vault.update(String(args.id || ''), args.patch || {});
+    case 'vault-remove': return vault.remove(String(args.id || ''));
+    case 'vault-generate': return { password: vault.generate({ length: Number(args.length) || 20, symbols: args.symbols !== false }) };
+    case 'vault-import': return vault.importChromeCsv(String(args.csv || ''));
+    case 'vault-autolock': return { minutes: vault.setAutoLock(args.minutes) };
+    case 'vault-change-master': return vault.changeMaster(String(args.old || ''), String(args.master || ''));
+    case 'vault-breach': return breach.checkVault(vault.session());
+    case 'vault-audit': {
+      const s = vault.session(); if (!s) throw new Error('vault-locked');
+      return breach.weakAndReused(s.secrets());
+    }
+    case 'browser-lockdown': return vault.lockDownBrowsers();
+    // ----- network -----
+    case 'lan-scan': lastLan = await lanscan.run({ timeoutMs: 60000 }); try { writeJson(path.join(DATA_DIR, 'last-lan-scan.json'), lastLan); } catch { } return lastLan;
+    case 'lan-last': return lastLan;
+    case 'dns-quad9': return action('harden');
+    case 'net-status': {
+      const dir = path.dirname(SYS_EVENTS);
+      const seen = readJson(path.join(dir, 'netguard-seen.json'), {});
+      const programs = Object.values((seen && seen.programs) || {}).sort((a, b) => String(b.last).localeCompare(String(a.last))).slice(0, 150);
+      return { stats: readJson(path.join(dir, 'netguard-stats.json'), null), programs, blocked: await firewall.listBlocked() };
+    }
+    case 'net-unblock': {
+      const file = String(args.file || '');
+      const listed = (await firewall.listBlocked()).some((r) => lower(r.program || '') === lower(file));
+      if (!listed) return { ok: false, reason: 'not-blocked' };
+      const r = await runElevated('elevate', ['-Action', 'Unblock', '-File', file]);
+      if (r.code === 0) record('settings', 'warn', { action: 'user-unblocked-net', path: file, reasons: [{ code: 'USER_UNBLOCKED', ar: 'إنت فتحت النت للبرنامج ده بموافقة ويندوز' }] });
+      return { ok: r.code === 0, declined: r.declined };
+    }
     case 'events': return recentEvents(args.limit || 200);
     case 'allow-blocked': {
       // Let one program that Windows blocked (ASR rule or protected folder) run, after UAC. Only a program that

@@ -101,6 +101,18 @@ function describe(e) {
     'protection:exclusion-removed': ['استثناء مشبوه في Defender اتشال', why],
     'protection:reapplied': ['الحماية اتقفلت ورجعت تاني', why],
     'protection:auto-trusted': ['برنامج موثوق اتسمح له بعد تحديثه', e.signer || ''],
+    'ransomware:killed': ['K Guard وقّف برنامج فدية', why],
+    'ransomware:bait-touched-by-user': ['إنت لمست ملف طُعم الفدية، واترجع مكانه', ''],
+    'network:kill+block': ['K Guard قطع برنامج بيسرّب بيانات وقفل عليه النت', why],
+    'network:kill': ['K Guard قتل برنامج بيسرّب بيانات', why],
+    'network:block': ['K Guard قفل النت على برنامج مشبوه', why],
+    'network:alert': ['سكريبت بيبعت بيانات لموقع مشبوه', why],
+    'protection:asr-noise': ['ويندوز لمس حماية الباسوردات (طبيعي)', ''],
+    'protection:asr-blocked': ['Defender منع برنامج بقاعدة حماية', why],
+    'protection:cfa-blocked': ['برنامج اتمنع من تعديل فولدر محمي', why],
+    'settings:user-unblocked-net': ['إنت فتحت النت لبرنامج', why],
+    'settings:user-allowed-asr': ['إنت سمحت لبرنامج', why],
+    'settings:user-allowed-cfa': ['إنت سمحت لبرنامج يعدّل الفولدرات المحمية', why],
     'quarantine:restored': ['ملف رجع من العزل', ''],
     'quarantine:quarantined': ['ملف اتعزل', e.reason || '']
   };
@@ -108,6 +120,9 @@ function describe(e) {
   if (m) return { title: m[0], why: m[1], name };
   if (e.type === 'engine') return { title: e.message || 'K Guard', why: '', name: '' };
   if (e.type === 'scan') return { title: `فحص الجهاز: ${e.score}/100`, why: `${e.count} ملاحظة`, name: '' };
+  if (e.type === 'vault') return { title: { 'vault-created': 'الخزنة اتعملت', unlocked: 'الخزنة اتفتحت', locked: 'الخزنة اتقفلت', 'unlock-failed': `محاولة فتح الخزنة بباسورد غلط (${e.attempts})`, 'breach-check': `فحص التسريب: ${e.breached} متسرّب من ${e.checked}`, 'chrome-import': `استيراد من كروم: ${e.imported} باسورد` }[e.action] || 'الخزنة', why: '', name: '' };
+  if (e.type === 'lan-scan') return { title: `فحص الشبكة: ${e.devices} جهاز`, why: e.newDevices ? `${e.newDevices} جهاز جديد` : '', name: '' };
+  if (e.type === 'network') return { title: 'الجدار الناري', why, name: (e.process || '').split('\\').pop() };
   return { title: `${e.type} ${e.action || ''}`, why, name };
 }
 function renderFeed(el, list) {

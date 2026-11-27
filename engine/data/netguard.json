@@ -1,0 +1,70 @@
+{
+  "version": 1,
+  "_comment": "Net guard lists. tier 'exfil': acted on for any program that is not a browser, the official client or an installed program signed by a well-known publisher. tier 'deaddrop': hosts that legit programs also use (Steam profiles, crypto RPC, t.me links, tunnels); acted on only for unsigned or unknown-signer programs in user-writable folders. threats.c2Domains entries not listed here default to 'deaddrop'.",
+  "groups": [
+    {
+      "id": "telegram-bot",
+      "tier": "exfil",
+      "hosts": ["api.telegram.org"],
+      "knownIps": ["149.154.167.220", "2001:67c:4e8:f004::9"],
+      "officialSigners": ["Telegram FZ-LLC", "Telegram Messenger Inc", "Telegram Messenger LLP"],
+      "ar": "بوت تليجرام"
+    },
+    {
+      "id": "discord",
+      "tier": "exfil",
+      "hosts": ["discord.com", "discordapp.com", "discordapp.net", "discord.gg", "discord.media", "discordcdn.com"],
+      "officialSigners": ["Discord Inc.", "Discord, Inc."],
+      "ar": "ديسكورد (غالبًا webhook)"
+    },
+    {
+      "id": "paste",
+      "tier": "exfil",
+      "hosts": ["pastebin.com", "hastebin.com", "hastebin.skyra.pw", "paste.ee", "ghostbin.com", "ghostbin.co", "rentry.co", "rentry.org", "controlc.com", "pastes.io", "justpaste.it", "paste.rs", "dpaste.com", "dpaste.org", "termbin.com", "privatebin.net", "pastefs.com"],
+      "officialSigners": [],
+      "ar": "موقع لصق نصوص (paste)"
+    },
+    {
+      "id": "fileshare",
+      "tier": "exfil",
+      "hosts": ["transfer.sh", "file.io", "anonfiles.com", "anonfile.com", "gofile.io", "bashupload.com", "catbox.moe", "litterbox.catbox.moe", "temp.sh", "uguu.se", "oshi.at", "0x0.st", "tmpfiles.org", "filebin.net", "send.vis.ee", "pixeldrain.com"],
+      "officialSigners": [],
+      "ar": "موقع رفع ملفات مجهول"
+    },
+    {
+      "id": "webhook-catcher",
+      "tier": "exfil",
+      "hosts": ["webhook.site", "pipedream.net", "requestbin.net", "requestcatcher.com", "hookbin.com", "beeceptor.com", "interact.sh", "oast.fun", "oast.pro", "oast.live", "burpcollaborator.net"],
+      "officialSigners": [],
+      "ar": "موقع بيستقبل بيانات مسروقة (webhook)"
+    },
+    {
+      "id": "tunnel",
+      "tier": "deaddrop",
+      "hosts": ["ngrok.io", "ngrok-free.app", "ngrok.app", "ngrok.dev", "trycloudflare.com", "serveo.net", "localhost.run", "lhr.life", "loca.lt", "pinggy.io", "bore.pub"],
+      "officialSigners": ["ngrok LLC", "ngrok, Inc.", "Cloudflare, Inc."],
+      "ar": "نفق إنترنت (tunnel) بيخبي السيرفر الحقيقي"
+    },
+    {
+      "id": "deaddrop",
+      "tier": "deaddrop",
+      "hosts": ["t.me", "telegra.ph", "steamcommunity.com", "bsc-dataseed.binance.org", "bsc-dataseed1.binance.org", "bsc-dataseed2.binance.org", "bsc-rpc.publicnode.com", "data-seed-prebsc-1-s1.binance.org"],
+      "officialSigners": ["Valve Corp.", "Telegram FZ-LLC"],
+      "ar": "مكان بتستخدمه برامج السرقة عشان تعرف عنوان السيرفر بتاعها"
+    }
+  ],
+  "trustedSigners": ["Microsoft Corporation", "Microsoft Windows", "Anthropic, PBC", "Google LLC", "Adobe Inc.", "OpenJS Foundation", "Mozilla Corporation", "Brave Software, Inc.", "Opera Norway AS", "Johannes Schindelin", "Python Software Foundation", "NVIDIA Corporation", "Intel Corporation", "Advanced Micro Devices, Inc.", "Zoom Video Communications, Inc.", "Telegram FZ-LLC", "WhatsApp LLC", "Meta Platforms, Inc.", "Dropbox, Inc", "Valve Corp.", "Epic Games Inc.", "Discord Inc.", "GitHub, Inc.", "Riot Games, Inc.", "Electronic Arts, Inc.", "Ubisoft Entertainment Sweden AB", "Blizzard Entertainment, Inc.", "Cloudflare, Inc."],
+  "_runtimes": "Signed script runtimes: the runtime is not the thief, the script is. Exfil from them is alerted (danger), not killed, because the owner runs his own Node scripts.",
+  "runtimes": ["node.exe", "python.exe", "pythonw.exe", "py.exe", "pyw.exe", "java.exe", "javaw.exe", "deno.exe", "bun.exe", "ruby.exe", "perl.exe", "php.exe"],
+  "_windowsLolbins": "Windows programs that run attacker code. Exfil from one of them is killed (process tree) but never firewalled, because they live in C:\\Windows.",
+  "windowsLolbins": ["powershell.exe", "powershell_ise.exe", "pwsh.exe", "mshta.exe", "wscript.exe", "cscript.exe", "rundll32.exe", "regsvr32.exe", "curl.exe", "certutil.exe", "bitsadmin.exe", "msbuild.exe", "installutil.exe", "regasm.exe", "regsvcs.exe", "cmstp.exe", "odbcconf.exe", "msxsl.exe", "hh.exe", "dllhost.exe"],
+  "rawIp": {
+    "_comment": "Rule UNSIGNED_USERDIR_RAWIP. ignorePorts empty = all TCP ports count (modern C2 uses 443 too). p2pThreshold: a program talking to this many different raw IPs is P2P or a game, not C2.",
+    "ignorePorts": [],
+    "p2pThreshold": 6,
+    "confirmMs": 5000,
+    "warmupMs": 60000,
+    "minDnsEntries": 5,
+    "minNamedRatio": 0.2
+  }
+}
