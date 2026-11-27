@@ -85,6 +85,15 @@ function Get-CredentialFiles {
   }
 }
 
+# DNS filter: Quad9 (free, non-profit) refuses to resolve known malware, phishing and stealer-C2 domains, for
+# every program on the PC, not only the browser. Windows 11 upgrades it to encrypted DNS-over-HTTPS by itself.
+$Quad9 = @{ v4 = @('9.9.9.9', '149.112.112.112'); v6 = @('2620:fe::fe', '2620:fe::9'); doh = 'https://dns.quad9.net/dns-query' }
+# Network adapters in use: up, physical or Wi-Fi, with a default gateway (VPN and virtual adapters are left alone).
+function Get-KgDnsInterfaces {
+  $gw = @(Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | ForEach-Object InterfaceIndex)
+  @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' -and $gw -contains $_.ifIndex } | ForEach-Object {
+    [pscustomobject]@{ InterfaceAlias = $_.Name; InterfaceIndex = $_.ifIndex; InterfaceGuid = $_.InterfaceGuid } })
+}
 function Get-State {
   $s = [ordered]@{}
   $p = Get-MpPreference
@@ -95,6 +104,13 @@ function Get-State {
   $s.exclusionPath = @($p.ExclusionPath); $s.exclusionProcess = @($p.ExclusionProcess); $s.exclusionExtension = @($p.ExclusionExtension)
   $s.wshMachine = (Get-ItemProperty 'HKLM:\Software\Microsoft\Windows Script Host\Settings' -Name Enabled -ErrorAction SilentlyContinue).Enabled
   $s.firewall = @(Get-NetFirewallProfile | ForEach-Object { @{ name = $_.Name; enabled = [string]$_.Enabled } })
+  $s.dns = @(Get-KgDnsInterfaces | ForEach-Object {
+    $ifc = $_
+    $reg = Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\$($ifc.InterfaceGuid)" -ErrorAction SilentlyContinue
+    [ordered]@{ alias = $ifc.InterfaceAlias; index = $ifc.InterfaceIndex; static = [bool]($reg -and $reg.NameServer)
+      v4 = @((Get-DnsClientServerAddress -InterfaceIndex $ifc.InterfaceIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue).ServerAddresses)
+      v6 = @((Get-DnsClientServerAddress -InterfaceIndex $ifc.InterfaceIndex -AddressFamily IPv6 -ErrorAction SilentlyContinue).ServerAddresses) }
+  })
   $s.auditFileSystem = ((auditpol /get /subcategory:"{0CCE921D-69AE-11D9-BED3-505054503030}" /r | ConvertFrom-Csv) | Select-Object -First 1).'Inclusion Setting'
   $s
 }
@@ -137,6 +153,21 @@ if ($Mode -eq 'Apply') {
   # Windows Script Host off for the whole machine: .vbs/.vbe/.js no longer run on a double-click or from Run keys.
   try { New-Item 'HKLM:\Software\Microsoft\Windows Script Host\Settings' -Force | Out-Null; Set-ItemProperty 'HKLM:\Software\Microsoft\Windows Script Host\Settings' -Name Enabled -Value 0 -Type DWord; Step 'wsh' 'ok' 'disabled' } catch { Step 'wsh' 'failed' $_.Exception.Message }
   try { Set-NetFirewallProfile -Profile Domain, Private, Public -Enabled True; Step 'firewall' 'ok' 'all profiles on' } catch { Step 'firewall' 'failed' $_.Exception.Message }
+  # DNS filter (Quad9, encrypted when Windows can). Falls back to plain DNS rather than cutting the internet.
+  foreach ($srv in $Quad9.v4 + $Quad9.v6) {
+    try {
+      if (Get-DnsClientDohServerAddress -ServerAddress $srv -ErrorAction SilentlyContinue) { Set-DnsClientDohServerAddress -ServerAddress $srv -DohTemplate $Quad9.doh -AllowFallbackToUdp $true -AutoUpgrade $true -ErrorAction Stop | Out-Null }
+      else { Add-DnsClientDohServerAddress -ServerAddress $srv -DohTemplate $Quad9.doh -AllowFallbackToUdp $true -AutoUpgrade $true -ErrorAction Stop | Out-Null }
+    } catch { Step 'dns-doh' 'skipped' "$srv $($_.Exception.Message)" }
+  }
+  foreach ($ifc in (Get-KgDnsInterfaces)) {
+    try {
+      Set-DnsClientServerAddress -InterfaceIndex $ifc.InterfaceIndex -ServerAddresses ($Quad9.v4 + $Quad9.v6) -ErrorAction Stop
+      Step 'dns' 'ok' "$($ifc.InterfaceAlias): Quad9"
+    } catch { Step 'dns' 'failed' "$($ifc.InterfaceAlias) $($_.Exception.Message)" }
+  }
+  Clear-DnsClientCache -ErrorAction SilentlyContinue
+
   # Windows Sandbox (Pro/Enterprise) for "try it in Sandbox". Needs CPU virtualisation; takes effect after a restart.
   # A failure here is reported as 'skipped', never as a failed hardening step.
   try {
@@ -172,6 +203,19 @@ if ($Mode -eq 'Restore') {
   } catch { Step 'restore:asr' 'failed' $_.Exception.Message }
   foreach ($e in $asrExclusions) { if (@($b.asrExclusions) -notcontains $e) { try { Remove-MpPreference -AttackSurfaceReductionOnlyExclusions $e } catch { } } }
   foreach ($f in $protect) { if (@($b.cfaFolders) -notcontains $f) { try { Remove-MpPreference -ControlledFolderAccessProtectedFolders $f } catch { } } }
+  # DNS back to what it was: the router's (DHCP) or the servers that were set by hand.
+  foreach ($d in @($b.dns)) {
+    if (-not $d) { continue }
+    try {
+      if ($d.static) { Set-DnsClientServerAddress -InterfaceIndex $d.index -ServerAddresses (@($d.v4) + @($d.v6) | Where-Object { $_ }) -ErrorAction Stop }
+      else { Set-DnsClientServerAddress -InterfaceIndex $d.index -ResetServerAddresses -ErrorAction Stop }
+      Step 'restore:dns' 'ok' $d.alias
+    } catch { Step 'restore:dns' 'failed' "$($d.alias) $($_.Exception.Message)" }
+  }
+  if ($b -and -not $b.dns) {
+    # Backup taken before K Guard managed DNS: undo only our own Quad9 setting.
+    foreach ($ifc in (Get-KgDnsInterfaces)) { $cur = @((Get-DnsClientServerAddress -InterfaceIndex $ifc.InterfaceIndex -AddressFamily IPv4).ServerAddresses); if ($cur -contains '9.9.9.9') { Set-DnsClientServerAddress -InterfaceIndex $ifc.InterfaceIndex -ResetServerAddresses; Step 'restore:dns' 'ok' "$($ifc.InterfaceAlias) reset to router" } }
+  }
   if ($null -eq $b.wshMachine) { Remove-ItemProperty 'HKLM:\Software\Microsoft\Windows Script Host\Settings' -Name Enabled -ErrorAction SilentlyContinue } else { Set-ItemProperty 'HKLM:\Software\Microsoft\Windows Script Host\Settings' -Name Enabled -Value $b.wshMachine }
   Step 'restore' 'ok' $file
 }
