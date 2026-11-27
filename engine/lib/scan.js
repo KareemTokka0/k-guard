@@ -121,6 +121,7 @@ async function run(opts = {}) {
     if (pr.cloudBlock < 2) add({ id: 'cloud', severity: 'warn', title: 'مستوى الحماية السحابية عادي', detail: 'المستوى العالي بيخلي Defender يمنع الملفات المشبوهة أسرع.', fix: { by: 'admin', ar: 'التسطيب الكامل' } });
   }
   if (p.smartAppControl !== 1) add({ id: 'sac', severity: 'info', title: 'Smart App Control مقفول', detail: 'بيمنع أي برنامج مش موقّع، بس ما بيسمحش باستثناءات، فهيمنع K Downloader وبرامج كتير سليمة. K Guard بيعوّضه بسؤالك عن البرامج الغريبة بدل ما يمنعها كلها.' });
+  if (!p.sandbox && /Professional|Enterprise|Education/i.test(p.edition || '')) add({ id: 'sandbox', severity: 'info', title: 'Windows Sandbox مش متفعّل', detail: 'من غيره زرار "جرّبه في Sandbox" مش هيظهر. الـ Sandbox بيشغّل أي برنامج مشكوك فيه في ويندوز معزول من غير إنترنت، وكل حاجة بتتمسح لما تقفله.', fix: { by: 'admin', ar: 'التسطيب الكامل بيفعّله (محتاج ريستارت)' } });
   if (p.memoryIntegrity !== 1) add({ id: 'hvci', severity: 'warn', title: 'Memory Integrity مقفول', fix: { by: 'user', ar: 'Windows Security ثم Device security ثم Core isolation' } });
   if (!(p.lsaPpl >= 1)) add({ id: 'lsa', severity: 'warn', title: 'حماية LSA مقفولة', detail: 'بتحمي باسوردات ويندوز من السرقة من الذاكرة.', fix: { by: 'admin', ar: 'التسطيب الكامل' } });
   if (p.rdpDenied === 0) add({ id: 'rdp', severity: 'danger', title: 'الريموت ديسكتوب (RDP) مفتوح', detail: 'لو مش بتستخدمه، اقفله. ده باب مشهور للاختراق.', fix: { by: 'admin', ar: 'التسطيب الكامل يقفله' } });

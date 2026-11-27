@@ -22,7 +22,13 @@ misses, and stops the user before a risky action (running Setup.exe from a crack
 ## Layout
 - `engine/agent.js` user-level agent: archive guard, process watcher (suspend/kill), persistence watcher, file
   watcher, posture scan, dashboard HTTP on 127.0.0.1 with a random token.
-- `engine/lib/` the logic; `engine/data/` threat lists (risky download sites, fake vendor names, IOCs).
+- `engine/system.js` SYSTEM service (task `K Guard\System`): credential-file guard (Security 4663), Defender
+  keeper (re-applies a weakened profile at most every 30 min, removes unapproved exclusions), ASR/CFA auto-trust
+  for well-known signers (never script hosts or anything in C:\Windows), audit-rule refresh, agent watchdog.
+- `engine/lib/` the logic: `procguard` (process chains), `archive` (inside archives), `filewatch` (Downloads and
+  AppData), `persist` (auto-starts), `cracked` (cracked games/programs by crack-group marks), `scan` (check-up),
+  `sandbox` (Windows Sandbox), `quarantine`, `decide` (alerts, UAC for "allow"). `engine/data/` threat lists.
+- `install.ps1` / `Install K Guard.cmd` (self-elevating, self-test), `uninstall.ps1` / `Uninstall K Guard.cmd`.
 - `engine/ps/` PowerShell: `worker.ps1` (long-lived RPC: signatures, suspend, kill, process info),
   `watch-proc.ps1` (process start events), `dialog.ps1` (Arabic alert window), `harden.ps1` (admin: apply or
   restore the Defender/Windows profile), `elevate.ps1` (UAC-confirmed weakening actions).
