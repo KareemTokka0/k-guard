@@ -1,0 +1,233 @@
+'use strict';
+// K Guard agent: runs in the signed-in user's session. Starts every guard, shows alerts, serves the dashboard.
+const fs = require('fs');
+const path = require('path');
+const http = require('http');
+const crypto = require('crypto');
+const { spawn } = require('child_process');
+const core = require('./lib/core');
+const { VERSION, ROOT, DATA_DIR, record, recentEvents, bus, settings, saveSettings, state, readJson, writeJson } = core;
+const ps = require('./lib/ps');
+const procguard = require('./lib/procguard');
+const filewatch = require('./lib/filewatch');
+const persist = require('./lib/persist');
+const scan = require('./lib/scan');
+const quarantine = require('./lib/quarantine');
+const decide = require('./lib/decide');
+
+const PORT = Number(process.env.KG_PORT || 17660);
+const TOKEN_FILE = path.join(DATA_DIR, 'dashboard-token.txt');
+const TOKEN = (() => { try { const t = fs.readFileSync(TOKEN_FILE, 'utf8').trim(); if (t.length >= 32) return t; } catch { } const t = crypto.randomBytes(24).toString('hex'); fs.writeFileSync(TOKEN_FILE, t); return t; })();
+const SYS_EVENTS = path.join(process.env.ProgramData || 'C:\\ProgramData', 'K Guard', 'system-events.jsonl');
+const started = new Date().toISOString();
+let lastScan = readJson(path.join(DATA_DIR, 'last-scan.json'), null);
+let procMode = null;
+
+// ---------- alerts: Windows notifications for everything that needs attention ----------
+bus.on('alert', (a) => {
+  state.alerts = (state.alerts || 0) + 1; core.saveState();
+  ps.urgent.call('toast', { title: a.title, body: String(a.body || '').slice(0, 220) }, 15000).catch(() => {});
+});
+decide.setSpawnHook((pid) => procguard.addOwnPid(pid));
+
+// ---------- system service events (written by the SYSTEM task) ----------
+let sysPos = 0;
+function tailSystemEvents() {
+  try {
+    const st = fs.statSync(SYS_EVENTS);
+    if (sysPos === 0) sysPos = st.size; // only new ones
+    if (st.size < sysPos) sysPos = 0;
+    if (st.size === sysPos) return;
+    const fd = fs.openSync(SYS_EVENTS, 'r'); const buf = Buffer.alloc(st.size - sysPos); fs.readSync(fd, buf, 0, buf.length, sysPos); fs.closeSync(fd);
+    sysPos = st.size;
+    for (const line of buf.toString('utf8').split('\n')) {
+      let ev; try { ev = JSON.parse(line); } catch { continue; }
+      record(ev.type, ev.severity, { ...ev, fromSystem: true });
+      if (ev.severity === 'critical' || ev.severity === 'danger') bus.emit('alert', { kind: ev.type, title: ev.type === 'credential' ? 'K Guard منع سرقة باسوردات' : ev.type === 'defender' ? 'Defender لقى برنامج خبيث' : 'K Guard رجّع الحماية', body: ((ev.reasons || [])[0] || {}).ar || ev.action });
+    }
+  } catch { /* the system service is not installed yet */ }
+}
+
+// ---------- Defender's own findings, in Arabic ----------
+// The Defender log is readable without admin rights, so detections and blocks show up even before the system
+// service is installed.
+function watchDefender() {
+  const child = spawn(ps.PS, ps.psArgs('watch-events.ps1'), { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+  procguard.addOwnPid(child.pid);
+  let buf = '';
+  child.stdout.setEncoding('utf8');
+  child.stdout.on('data', (chunk) => {
+    buf += chunk; let i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+      let m; try { m = JSON.parse(line); } catch { continue; }
+      if (m.type !== 'event' || !/Defender/.test(m.log)) continue;
+      const d = m.data || {};
+      if (m.id === 1116 || m.id === 1117) {
+        const ev = record('defender', 'critical', { action: m.id === 1116 ? 'detected' : 'acted', threat: d['Threat Name'], path: d.Path, process: d['Process Name'], actionName: d['Action Name'], reasons: [{ code: 'DEFENDER_DETECTION', ar: `Defender لقى برنامج خبيث (${d['Threat Name'] || 'مش معروف'})${m.id === 1117 ? ' وتعامل معاه: ' + (d['Action Name'] || '') : ''}` }] });
+        if (m.id === 1116) bus.emit('alert', { kind: 'defender', event: ev, title: 'Defender لقى برنامج خبيث', body: `${d['Threat Name'] || ''}\n${String(d.Path || '').split(';')[0]}` });
+      } else if (m.id === 1121 || m.id === 1123) {
+        const file = d.Path || '';
+        record('defender', 'warn', { action: m.id === 1121 ? 'asr-block' : 'cfa-block', path: file, target: d.Target, reasons: [{ code: m.id === 1121 ? 'ASR_BLOCK' : 'CFA_BLOCK', ar: m.id === 1121 ? `قاعدة حماية متقدمة منعت ${file.split('\\').pop()}` : `${file.split('\\').pop()} اتمنع من تعديل ملفات في فولدر محمي` }] });
+      }
+    }
+  });
+  child.on('exit', () => { if (!stopping) setTimeout(watchDefender, 5000); });
+}
+
+// ---------- actions the dashboard can ask for ----------
+async function action(name, args = {}) {
+  switch (name) {
+    case 'scan': lastScan = await scan.run({ extraFolders: settings.extraScanFolders || [] }); return lastScan;
+    case 'disable-wsh': await ps.slow.call('disableWsh'); record('fix', 'info', { action: 'wsh-disabled-user' }); return { ok: true };
+    case 'update-sigs': return { code: await ps.slow.call('updateSigs', {}, 300000) };
+    case 'quarantine-files': {
+      const out = [];
+      for (const f of (args.files || []).slice(0, 50)) { const r = await quarantine.put(f, 'user-request'); if (r) out.push(r.id); }
+      return { quarantined: out };
+    }
+    case 'restore': {
+      if (!(await decide.confirmElevated())) return { ok: false, reason: 'declined' };
+      return { ok: true, meta: quarantine.restore(args.id) };
+    }
+    case 'delete-quarantined': quarantine.remove(args.id); return { ok: true };
+    case 'harden': return runElevated('harden', ['-Mode', 'Apply', '-UserHome', process.env.USERPROFILE, '-LocalAppData', process.env.LOCALAPPDATA, '-ProtectFolders', (settings.protectFolders || []).join('|')]);
+    case 'unharden': return runElevated('harden', ['-Mode', 'Restore', '-UserHome', process.env.USERPROFILE, '-LocalAppData', process.env.LOCALAPPDATA]);
+    case 'set-mode': if (args.mode === 'audit' || args.mode === 'strict') { if (args.mode === 'audit' && !(await decide.confirmElevated())) return { ok: false }; saveSettings({ mode: args.mode }); record('settings', 'warn', { mode: args.mode }); } return { ok: true, mode: settings.mode };
+    case 'events': return recentEvents(args.limit || 200);
+    default: throw new Error('unknown action');
+  }
+}
+
+// Runs a K Guard script as administrator (Windows asks the user). Returns the JSON report it wrote.
+function runElevated(script, args) {
+  const report = path.join(DATA_DIR, `elevated-${script}-${Date.now()}.json`);
+  const file = path.join(ROOT, 'engine', 'ps', script + '.ps1');
+  const q = (s) => "'" + String(s).replace(/'/g, "''") + "'";
+  const argList = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', file, ...args, '-Report', report].map((a) => q(/\s/.test(a) ? `"${a}"` : a)).join(',');
+  const cmd = `try { $p = Start-Process -FilePath powershell.exe -ArgumentList ${argList} -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ErrorAction Stop; exit $p.ExitCode } catch { exit 99 }`;
+  return new Promise((resolve) => {
+    const child = spawn(ps.PS, ['-NoProfile', '-NonInteractive', '-Command', cmd], { windowsHide: true });
+    child.on('exit', (code) => {
+      const r = readJson(report, null);
+      try { fs.rmSync(report, { force: true }); } catch { }
+      record('fix', code === 0 ? 'info' : 'warn', { action: 'elevated-' + script, args: args.filter((a) => !a.includes('\\')), code, failed: r ? r.steps.filter((s) => s.status === 'failed') : null });
+      resolve({ code, declined: code === 99, report: r });
+    });
+  });
+}
+
+// ---------- dashboard ----------
+const UI = path.join(ROOT, 'ui');
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json' };
+function status() {
+  return {
+    version: VERSION, started, mode: settings.mode, procMode, alerts: state.alerts || 0, trusted: state.trusted.length,
+    systemService: (() => { try { const t = fs.readFileSync(path.join(path.dirname(SYS_EVENTS), 'system-heartbeat.txt'), 'utf8'); return { time: t.trim(), alive: Date.now() - Date.parse(t) < 3 * 60000 }; } catch { return { alive: false }; } })(),
+    hardened: fs.existsSync(path.join(path.dirname(SYS_EVENTS), 'profile-applied.txt')),
+    lastScan: lastScan && { time: lastScan.time, score: lastScan.score, findings: lastScan.findings },
+    quarantine: quarantine.list().slice(0, 100),
+    watching: settings.watchDownloads,
+    protectFolders: settings.protectFolders || []
+  };
+}
+const server = http.createServer(async (req, res) => {
+  const send = (code, body, type = 'application/json; charset=utf-8') => { res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:" }); res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body)); };
+  // Only this PC, only pages served by us: the Host header stops DNS rebinding, the token stops other local pages.
+  const host = String(req.headers.host || '');
+  if (host !== `127.0.0.1:${PORT}` && host !== `localhost:${PORT}`) return send(403, { error: 'host' });
+  const url = new URL(req.url, `http://${host}`);
+  if (url.pathname.startsWith('/api/')) {
+    if (req.headers['x-kg-token'] !== TOKEN) return send(401, { error: 'token' });
+    const origin = req.headers.origin;
+    if (origin && origin !== `http://${host}`) return send(403, { error: 'origin' });
+    try {
+      if (url.pathname === '/api/status') return send(200, status());
+      if (url.pathname === '/api/events') return send(200, recentEvents(Number(url.searchParams.get('limit')) || 200));
+      if (url.pathname === '/api/action' && req.method === 'POST') {
+        let body = ''; for await (const c of req) { body += c; if (body.length > 1e6) return send(413, {}); }
+        const { name, args } = JSON.parse(body || '{}');
+        return send(200, await action(name, args));
+      }
+      return send(404, { error: 'not found' });
+    } catch (e) { return send(500, { error: e.message }); }
+  }
+  let file = url.pathname === '/' ? '/index.html' : url.pathname;
+  file = path.normalize(path.join(UI, file));
+  if (!file.startsWith(UI)) return send(403, 'no', 'text/plain');
+  fs.readFile(file, (err, data) => err ? send(404, 'not found', 'text/plain') : send(200, data, TYPES[path.extname(file)] || 'application/octet-stream'));
+});
+
+function openDashboard() {
+  const url = `http://127.0.0.1:${PORT}/#t=${TOKEN}`;
+  const edge = ['C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe', 'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe'].find((p) => fs.existsSync(p));
+  const child = edge ? spawn(edge, [`--app=${url}`, '--window-size=1180,820'], { detached: true, stdio: 'ignore' }) : spawn('cmd.exe', ['/c', 'start', '', url], { detached: true, stdio: 'ignore', windowsHide: true });
+  child.unref();
+}
+
+// ---------- tray icon ----------
+let tray = null;
+function startTray() {
+  if (process.env.KG_NO_TRAY) return;
+  tray = spawn(ps.PS, [...ps.psArgs('tray.ps1'), '-Port', String(PORT), '-ParentPid', String(process.pid)], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
+  procguard.addOwnPid(tray.pid);
+  tray.stdout.setEncoding('utf8');
+  tray.stdout.on('data', (d) => {
+    for (const cmd of d.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)) {
+      if (cmd === 'open') openDashboard();
+      else if (cmd === 'scan') action('scan').catch(() => {});
+      else if (cmd === 'quit') shutdown('tray');
+    }
+  });
+  tray.on('exit', () => { tray = null; if (!stopping) setTimeout(startTray, 3000); });
+}
+
+// ---------- lifecycle ----------
+let stopping = false;
+function shutdown(why) {
+  stopping = true;
+  record('engine', 'info', { message: 'agent stopping', why });
+  try { fs.rmSync(path.join(DATA_DIR, 'agent-heartbeat.json'), { force: true }); } catch { }
+  procguard.stop(); filewatch.stop(); persist.stop(); ps.urgent.stop(); ps.slow.stop();
+  if (tray) tray.kill();
+  server.close();
+  setTimeout(() => process.exit(0), 300);
+}
+
+async function main() {
+  // One agent per user.
+  const lock = path.join(DATA_DIR, 'agent.pid');
+  const other = Number((() => { try { return fs.readFileSync(lock, 'utf8'); } catch { return 0; } })());
+  if (other && other !== process.pid) { try { process.kill(other, 0); if (!process.argv.includes('--force')) { console.log('K Guard agent already running', other); if (process.argv.includes('--open')) openDashboard(); return; } } catch { } }
+  fs.writeFileSync(lock, String(process.pid));
+
+  record('engine', 'info', { message: 'K Guard agent started', version: VERSION, mode: settings.mode, pid: process.pid });
+  if (!settings.protectFolders) saveSettings({ protectFolders: defaultProtectFolders() });
+  ps.urgent.start(); ps.slow.start();
+  if (ps.urgent.child) procguard.addOwnPid(ps.urgent.child.pid);
+  if (ps.slow.child) procguard.addOwnPid(ps.slow.child.pid);
+  bus.on('procwatch-ready', (m) => { procMode = m; });
+  procguard.start();
+  filewatch.start();
+  persist.start().catch((e) => record('engine', 'error', { message: 'persist start: ' + e.message }));
+  setInterval(tailSystemEvents, 2000);
+  watchDefender();
+  const beat = () => writeJson(path.join(DATA_DIR, 'agent-heartbeat.json'), { pid: process.pid, time: new Date().toISOString(), version: VERSION });
+  beat(); setInterval(beat, 30000);
+  setTimeout(() => action('scan').catch((e) => record('engine', 'error', { message: 'scan: ' + e.message })), 15000);
+  setInterval(() => action('scan').catch(() => {}), 6 * 3600 * 1000);
+  server.listen(PORT, '127.0.0.1', () => { record('engine', 'info', { message: 'dashboard listening', port: PORT }); if (process.argv.includes('--open')) openDashboard(); });
+  server.on('error', (e) => record('engine', 'error', { message: 'dashboard: ' + e.message }));
+  startTray();
+  process.on('SIGINT', () => shutdown('signal'));
+  process.on('uncaughtException', (e) => record('engine', 'error', { message: 'uncaught: ' + e.stack }));
+  process.on('unhandledRejection', (e) => record('engine', 'error', { message: 'unhandled: ' + (e && e.stack || e) }));
+}
+
+function defaultProtectFolders() {
+  // Work folders worth protecting from ransomware, besides Windows' defaults (Documents, Pictures, Desktop...).
+  return ['D:\\P R O'].filter((p) => fs.existsSync(p));
+}
+
+if (require.main === module) main();
+module.exports = { action, status, server, PORT, TOKEN };

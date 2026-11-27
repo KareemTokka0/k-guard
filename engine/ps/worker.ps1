@@ -154,6 +154,10 @@ function Invoke-Cmd($req) {
       $killed = @(); foreach ($i in $ids) { try { Stop-Process -Id $i -Force -ErrorAction Stop; $killed += $i } catch { } }
       $killed
     }
+    'version' { $v = (Get-Item -LiteralPath $a.path).VersionInfo; @{ product = $v.ProductVersion; file = $v.FileVersion } }
+    'disableWsh' { New-Item -Path 'HKCU:\Software\Microsoft\Windows Script Host\Settings' -Force | Out-Null; Set-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows Script Host\Settings' -Name Enabled -Value 0 -Type DWord; $true }
+    'updateSigs' { & "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" -SignatureUpdate | Out-Null; $LASTEXITCODE }
+    'lnk' { $s = (New-Object -ComObject WScript.Shell).CreateShortcut($a.path); @{ target = $s.TargetPath; args = $s.Arguments; workdir = $s.WorkingDirectory } }
     'runkeys' { @(Get-RunKeys) }
     'removeRunValue' { Remove-ItemProperty -Path $a.key -Name $a.name -Force; $true }
     'setRunValue' { Set-ItemProperty -Path $a.key -Name $a.name -Value $a.value; $true }

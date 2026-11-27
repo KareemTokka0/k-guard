@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>K Guard</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><img src="icon.svg" alt="" width="34" height="34"><div><b>K Guard</b><small id="ver"></small></div></div>
+  <nav>
+    <button class="tab active" data-tab="home">الرئيسية</button>
+    <button class="tab" data-tab="events">السجل</button>
+    <button class="tab" data-tab="quarantine">العزل</button>
+    <button class="tab" data-tab="settings">الإعدادات</button>
+  </nav>
+</header>
+
+<main>
+  <section id="home" class="page active">
+    <div class="hero" id="hero">
+      <div class="score"><svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="52" class="track"/><circle cx="60" cy="60" r="52" class="bar" id="scoreBar"/></svg><div><b id="score">--</b><small>من 100</small></div></div>
+      <div class="hero-text">
+        <h1 id="heroTitle">بيحمّل...</h1>
+        <p id="heroSub"></p>
+        <div class="hero-actions">
+          <button id="hardenBtn" class="primary">شغّل الحماية الكاملة</button>
+          <button id="scanBtn">افحص الجهاز دلوقتي</button>
+        </div>
+        <p class="hint" id="hardenHint">ويندوز هيطلب موافقة مدير الجهاز مرة واحدة.</p>
+      </div>
+    </div>
+
+    <h2>طبقات الحماية</h2>
+    <div class="layers" id="layers"></div>
+
+    <h2>محتاج انتباهك <span class="count" id="findCount"></span></h2>
+    <div id="findings" class="cards"></div>
+
+    <h2>آخر حاجات حصلت</h2>
+    <div id="recent" class="feed"></div>
+  </section>
+
+  <section id="events" class="page">
+    <h2>سجل K Guard</h2>
+    <div class="filters"><label><input type="checkbox" id="showInfo"> اعرض الحاجات العادية كمان</label></div>
+    <div id="allEvents" class="feed"></div>
+  </section>
+
+  <section id="quarantine" class="page">
+    <h2>الملفات المعزولة</h2>
+    <p class="muted">الملفات دي اتنقلت لمكان آمن ومش هتقدر تشتغل. الإرجاع محتاج موافقة مدير الجهاز.</p>
+    <div id="qList" class="cards"></div>
+  </section>
+
+  <section id="settings" class="page">
+    <h2>الإعدادات</h2>
+    <div class="card">
+      <h3>وضع الحماية</h3>
+      <label class="radio"><input type="radio" name="mode" value="strict"> <b>صارم</b>: يجمّد البرامج المشبوهة ويسألك، ويقتل الهجمات المؤكدة فورًا (موصى به)</label>
+      <label class="radio"><input type="radio" name="mode" value="audit"> <b>مراقبة بس</b>: يسجّل من غير ما يمنع (محتاج موافقة مدير)</label>
+    </div>
+    <div class="card">
+      <h3>الفولدرات المحمية من برامج الفدية</h3>
+      <p id="protectList" class="mono"></p>
+      <h3>فولدرات التنزيلات المراقبة</h3>
+      <p id="watchList" class="mono"></p>
+    </div>
+    <div class="card">
+      <h3>رجوع الإعدادات</h3>
+      <p class="muted">بيرجّع إعدادات Defender وويندوز زي ما كانت قبل K Guard.</p>
+      <button id="unhardenBtn" class="danger-outline">رجّع الإعدادات القديمة</button>
+    </div>
+  </section>
+</main>
+<div id="toast" class="toast" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>
