@@ -36,6 +36,20 @@ if (-not $isAdmin) {
 }
 if ($LogFile) { Start-Transcript -LiteralPath $LogFile -Force | Out-Null }
 
+# ---------- source check (before anything is stopped or copied) ----------
+# robocopy /MIR makes Program Files match the source, so a missing source file would delete the installed one and
+# leave K Guard dead. Refuse to start unless the engine and its signed runtime are all there.
+$srcNode = Join-Path $src 'bin\node.exe'
+$need = @($srcNode, (Join-Path $src 'engine\agent.js'), (Join-Path $src 'engine\system.js'), (Join-Path $src 'engine\ps\worker.ps1'), (Join-Path $src 'ui\index.html'))
+$missing = @($need | Where-Object { -not (Test-Path -LiteralPath $_) })
+$nodeSig = if (Test-Path -LiteralPath $srcNode) { Get-AuthenticodeSignature -LiteralPath $srcNode } else { $null }
+if ($missing.Count -or -not $nodeSig -or $nodeSig.Status -ne 'Valid' -or $nodeSig.SignerCertificate.Subject -notmatch 'OpenJS Foundation') {
+  Write-Host "[!!] source K Guard folder is incomplete or bin\node.exe is not the signed Node.js: $($missing -join ', ') $($nodeSig.Status)"
+  Write-Host 'Nothing was changed. The installed K Guard keeps running.'
+  if ($LogFile) { Stop-Transcript | Out-Null }
+  exit 1
+}
+
 # ---------- stop a running copy ----------
 # (Windows PowerShell 5.1 turns a native command's redirected stderr into a terminating error under 'Stop', and
 # schtasks writes to stderr when the task does not exist yet, so run it with 'Continue'.)
