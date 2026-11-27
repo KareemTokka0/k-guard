@@ -12,6 +12,7 @@ const LIB = path.join(__dirname, '..', 'engine', 'lib');
 const vault = require(path.join(LIB, 'vault'));
 const breach = require(path.join(LIB, 'breach'));
 const lanscan = require(path.join(LIB, 'lanscan'));
+const updater = require(path.join(LIB, 'updater'));
 if (process.env.KG_FAST_KDF) vault.setKdfCost(2 ** 12);
 const UI = path.join(__dirname, '..', 'ui');
 const PORT = Number(process.env.KG_PREVIEW_PORT || 17670);
@@ -40,6 +41,9 @@ async function action(name, a = {}) {
     case 'net-status': return { stats: { time: new Date().toISOString(), seenPrograms: 2, kills: 1 }, blocked, programs: [{ path: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', signature: 'Valid', signer: 'Google LLC', names: ['www.google.com'], last: new Date().toISOString() }, { path: blocked[0].program, signature: 'NotSigned', names: ['api.telegram.org'], action: 'kill+block', last: new Date().toISOString() }] };
     case 'net-unblock': return { ok: false, declined: true };
     case 'scan': return fakeStatus.lastScan;
+    case 'updates': return updater.last();
+    case 'updates-check': return updater.check();
+    case 'update-app': return { ok: false, code: 'preview' }; // never installs anything from the preview
     default: return { ok: true };
   }
 }

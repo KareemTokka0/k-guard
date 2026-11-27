@@ -34,8 +34,14 @@ $icon.Visible = $true
 
 $timer = New-Object Windows.Forms.Timer
 $timer.Interval = 3000
+$script:wasLocked = $false
 $timer.Add_Tick({
   if ($ParentPid -and -not (Get-Process -Id $ParentPid -ErrorAction SilentlyContinue)) { $icon.Visible = $false; $icon.Dispose(); [Windows.Forms.Application]::Exit() }
+  # The lock screen (LogonUI) in this session means the PC was locked: tell the agent so it locks K Vault.
+  $sid = [Diagnostics.Process]::GetCurrentProcess().SessionId
+  $locked = [bool](Get-Process -Name LogonUI -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $sid })
+  if ($locked -and -not $script:wasLocked) { & $say 'locked' }
+  $script:wasLocked = $locked
 })
 $timer.Start()
 [Windows.Forms.Application]::Run()

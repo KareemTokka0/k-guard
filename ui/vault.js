@@ -172,6 +172,36 @@ function lanInit() {
   });
 }
 
-vInit(); lanInit();
+// ---------- software updates (home page) ----------
+let updShowAll = false;
+function updRender(r) {
+  if (!r) { $('#updList').innerHTML = '<div class="empty">لسه ما اتفحصش. أول فحص بيحصل بعد كام دقيقة من تشغيل الجهاز.</div>'; $('#updCount').textContent = ''; return; }
+  $('#updWhen').textContent = 'آخر فحص ' + when(r.time);
+  const apps = (r.apps || []).slice().sort((a, b) => (b.risky - a.risky) || a.name.localeCompare(b.name));
+  $('#updCount').textContent = r.risky || '';
+  if (!apps.length) { $('#updList').innerHTML = '<div class="empty">كل البرامج متحدّثة.</div>'; return; }
+  const shown = updShowAll ? apps : apps.filter((a) => a.risky);
+  $('#updList').innerHTML = shown.map((a) => `<div class="finding ${a.risky ? 'warn' : 'info'}"><span class="badge ${a.risky ? 'warn' : 'info'}">${a.risky ? 'حدّثه' : 'تحديث'}</span><div><b>${esc(a.name)}</b><p dir="ltr" style="text-align:right">${esc(a.version)} → ${esc(a.available)}</p></div><div><button class="small ${a.risky ? 'primary' : ''}" data-upd="${esc(a.id)}">حدّث</button></div></div>`).join('') +
+    (apps.length > shown.length ? `<button id="updAll" class="small">اعرض كل البرامج (${apps.length})</button>` : '');
+  const all = $('#updAll'); if (all) all.addEventListener('click', () => { updShowAll = true; updRender(r); });
+  $('#updList').querySelectorAll('[data-upd]').forEach((b) => b.addEventListener('click', async () => {
+    const a = apps.find((x) => x.id === b.dataset.upd);
+    if (!confirm(`هيتحدّث ${a.name} من ${a.version} لـ ${a.available} من مصدره الرسمي (winget).\n\n• التحديث بيوافق على شروط ترخيص البرنامج بالنيابة عنك.\n• اقفل البرنامج الأول لو مفتوح.\n• لو البرنامج ده مكرك، التحديث ممكن يبوّظ الكراك.\n• بعض البرامج ويندوز هيطلب موافقة مدير ليها.\n\nنكمّل؟`)) return;
+    b.disabled = true; b.textContent = 'بيتحدّث...';
+    const x = await act('update-app', { id: a.id }).catch((e) => ({ ok: false, tail: e.message }));
+    toast(x.ok ? `${a.name} اتحدّث` : `ما اتحدّثش (${x.code || x.reason || ''})`);
+    updRender(await act('updates').catch(() => r));
+  }));
+}
+function updInit() {
+  act('updates').then(updRender).catch(() => {});
+  $('#updCheckBtn').addEventListener('click', async () => {
+    const b = $('#updCheckBtn'); b.disabled = true; b.textContent = 'بيدوّر (دقيقة تقريبًا)...';
+    try { updRender(await act('updates-check')); } catch (e) { toast('حصلت مشكلة: ' + e.message); }
+    b.disabled = false; b.textContent = 'دوّر على تحديثات دلوقتي';
+  });
+}
+
+vInit(); lanInit(); updInit();
 document.querySelectorAll('.tab').forEach((t) => t.addEventListener('click', () => { if (t.dataset.tab === 'vault') vRefresh(); if (t.dataset.tab === 'network') netRefresh(); }));
 setInterval(() => { if ($('#network').classList.contains('active')) netRefresh(); if ($('#vault').classList.contains('active') && !$('#vOpen').hidden && $('#vForm').hidden) act('vault-status').then((s) => { if (!s.unlocked) vRefresh(); }).catch(() => {}); }, 30000);
