@@ -19,6 +19,8 @@ const OWN_NODE = lower(path.join(ROOT, 'bin', 'node.exe'));
 // the password files and to get around ASR / Controlled Folder Access, so they are never allowed or auto-trusted.
 const SCRIPT_HOSTS = new Set(['powershell.exe', 'powershell_ise.exe', 'pwsh.exe', 'cmd.exe', 'wscript.exe', 'cscript.exe', 'mshta.exe', 'rundll32.exe', 'regsvr32.exe', 'msbuild.exe', 'installutil.exe', 'regasm.exe', 'regsvcs.exe', 'esentutl.exe', 'robocopy.exe', 'xcopy.exe', 'certutil.exe', 'bitsadmin.exe', 'curl.exe', 'tar.exe', 'expand.exe', 'extrac32.exe', 'makecab.exe', 'forfiles.exe', 'wmic.exe', 'msiexec.exe', 'conhost.exe', 'node.exe', 'python.exe', 'pythonw.exe', 'py.exe', 'pyw.exe', 'java.exe', 'javaw.exe', 'wsl.exe', 'bash.exe', 'ftp.exe', 'scriptrunner.exe', 'dllhost.exe', 'hh.exe', 'cmstp.exe', 'odbcconf.exe', 'pcalua.exe', 'msdt.exe', 'vssadmin.exe', 'wbadmin.exe', 'bcdedit.exe']);
 const { PS, psArgs, urgent, arr } = require('./lib/ps');
+// Where real browsers and Windows components live (admin-only folders, or a browser's own per-user install).
+const TRUSTED_LOCATION = /^c:\\(windows|program files|program files \(x86\))\\|^c:\\programdata\\microsoft\\windows defender\\|^c:\\users\\[^\\]+\\appdata\\local\\(google\\chrome|microsoft\\edge|bravesoftware\\brave-browser|vivaldi|programs\\opera)[^\\]*\\application\\/i;
 
 const EVENTS = path.join(DATA_DIR, 'system-events.jsonl');
 const HEART = path.join(DATA_DIR, 'system-heartbeat.txt');
@@ -41,7 +43,8 @@ async function onCredentialRead(d) {
   const proc = d.ProcessName || '';
   if (!proc) return; // kernel / System (pid 4) I/O has no image name
   const name = lower(path.basename(proc));
-  if (BROWSERS.has(name)) return;
+  // A browser is recognised by where it is installed, not by its name: malware called chrome.exe in Temp is not.
+  if (BROWSERS.has(name) && TRUSTED_LOCATION.test(proc)) return;
   if (lower(proc) === OWN_NODE) return; // K Guard's own check-up counts saved passwords
   const pid = parseInt(d.ProcessId, 16) || parseInt(d.ProcessId, 10);
   if (!pid || pid <= 4) return;
@@ -183,6 +186,16 @@ function main() {
   setInterval(() => fs.writeFileSync(HEART, new Date().toISOString()), 30000).unref;
   setInterval(() => keepProtections('periodic').catch(() => {}), 5 * 60000);
   setInterval(watchdog, 60000);
+  // Keep the read-audit rule on the browser files (Chrome replaces "Local State" when it saves).
+  const refreshAudit = async () => {
+    const inst = readJson(path.join(DATA_DIR, 'install.json'), {});
+    if (!inst.localAppData || !fs.existsSync(path.join(DATA_DIR, 'profile-applied.txt'))) return;
+    const r = await runPs(['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'ps', 'audit-creds.ps1'), '-LocalAppData', inst.localAppData], 60000);
+    const n = parseInt(r.stdout, 10);
+    if (n > 0) log('engine', 'info', { message: 'credential audit rules refreshed', files: n });
+  };
+  setInterval(() => refreshAudit().catch(() => {}), 2 * 60000);
+  setTimeout(() => refreshAudit().catch(() => {}), 30000);
   setTimeout(() => keepProtections('start').catch(() => {}), 20000);
 }
 
