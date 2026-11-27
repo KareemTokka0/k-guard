@@ -201,6 +201,20 @@ function Invoke-Cmd($req) {
     'toast' { Show-Toast $a.title $a.body }
     'netconns' { @(Get-NetTCPConnection -State Established, SynSent -ErrorAction SilentlyContinue | ForEach-Object { @{ pid = $_.OwningProcess; remote = $_.RemoteAddress; port = $_.RemotePort } }) }
     'dnscache' { @(Get-DnsClientCache -ErrorAction SilentlyContinue | ForEach-Object { @{ name = $_.Entry; data = $_.Data } }) }
+    'capuse' {
+      # Who used the camera / microphone (Windows' own privacy record). Times are FILETIME strings (too big for JSON numbers).
+      $out = @()
+      foreach ($cap in 'webcam', 'microphone') {
+        $base = "HKCU:\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\$cap\NonPackaged"
+        foreach ($k in @(Get-ChildItem -LiteralPath $base -ErrorAction SilentlyContinue)) {
+          $p = Get-ItemProperty -LiteralPath $k.PSPath -ErrorAction SilentlyContinue
+          if (-not $p) { continue }
+          $out += @{ cap = $cap; path = ($k.PSChildName -replace '#', '\'); start = [string]$p.LastUsedTimeStart; stop = [string]$p.LastUsedTimeStop }
+        }
+      }
+      $out
+    }
+    'pidsByPath' { @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $a.path } | ForEach-Object { $_.Id }) }
     default { throw "unknown command $($req.cmd)" }
   }
 }
