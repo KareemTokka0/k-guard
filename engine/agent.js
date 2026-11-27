@@ -19,6 +19,7 @@ const breach = require('./lib/breach');
 const lanscan = require('./lib/lanscan');
 const firewall = require('./lib/firewall').createFirewall();
 const camguard = require('./lib/camguard').createCamGuard(ps.slow);
+const updater = require('./lib/updater');
 
 const PORT = Number(process.env.KG_PORT || 17660);
 const TOKEN_FILE = path.join(DATA_DIR, 'dashboard-token.txt');
@@ -140,6 +141,9 @@ async function action(name, args = {}) {
     case 'lan-scan': lastLan = await lanscan.run({ timeoutMs: 60000 }); try { writeJson(path.join(DATA_DIR, 'last-lan-scan.json'), lastLan); } catch { } return lastLan;
     case 'lan-last': return lastLan;
     case 'dns-quad9': return action('harden');
+    case 'updates': return updater.last();
+    case 'updates-check': return updater.check();
+    case 'update-app': return updater.update(String(args.id || ''));
     case 'net-status': {
       const dir = path.dirname(SYS_EVENTS);
       const seen = readJson(path.join(dir, 'netguard-seen.json'), {});
@@ -246,6 +250,7 @@ function startTray() {
     for (const cmd of d.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)) {
       if (cmd === 'open') openDashboard();
       else if (cmd === 'scan') action('scan').catch(() => {});
+      else if (cmd === 'locked') { if (vault.isUnlocked()) vault.lock('windows-locked'); }
       else if (cmd === 'quit') shutdown('tray');
     }
   });
@@ -281,6 +286,9 @@ async function main() {
   filewatch.start();
   persist.start().catch((e) => record('engine', 'error', { message: 'persist start: ' + e.message }));
   camguard.start();
+  // Outdated programs: first check a few minutes after start, then twice a day.
+  setTimeout(() => updater.check().catch(() => {}), 4 * 60000);
+  setInterval(() => updater.check().catch(() => {}), 12 * 3600 * 1000);
   setInterval(tailSystemEvents, 2000);
   watchDefender();
   const beat = () => writeJson(path.join(DATA_DIR, 'agent-heartbeat.json'), { pid: process.pid, time: new Date().toISOString(), version: VERSION });

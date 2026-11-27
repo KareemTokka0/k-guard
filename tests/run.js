@@ -217,6 +217,19 @@ const liveAgent = () => {
     assert(cam.inUse({ start: '134330178721698587', stop: '0' }) && !cam.inUse({ start: '134330178721698587', stop: '134330178844501777' }) && cam.inUse({ start: '134330178844501778', stop: '134330178844501777' }), 'in use');
   });
 
+  await t('updater reads the winget table and flags risky programs', () => {
+    const u = require('../engine/lib/updater');
+    const txt = ['   - | ','Name                         Id                     Version       Available     Source', '----------------------------------------------------------------------------------------',
+      'Google Chrome                Google.Chrome          158.0.8127.37 158.0.8127.89 winget', 'WinRAR 7.01 (64-bit)         RARLab.WinRAR          7.01.0        7.23.0        winget',
+      '.NET 4.6.1 SDK               Microsoft.DotNet.Fw.4  < 4.6.2       4.6.2         winget', 'Some Tool                    Vendor.Tool            1.0           1.1           winget',
+      '4 upgrades available.'].join(String.fromCharCode(13, 10));
+    const r = u.parseTable(txt);
+    assert(r.length === 4, 'rows ' + r.length);
+    assert(r[0].id === 'Google.Chrome' && r[0].available === '158.0.8127.89' && r[0].risky, 'chrome');
+    assert(r[1].id === 'RARLab.WinRAR' && r[1].risky && r[1].name === 'WinRAR 7.01 (64-bit)', 'winrar');
+    assert(r[2].version === '< 4.6.2' && !r[3].risky, 'others');
+  });
+
   // ---------- protection mode lives in an admin-only file ----------
   await t('installed mode comes from policy.json, never from the user\'s settings.json', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kg-policy-'));
