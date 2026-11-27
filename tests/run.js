@@ -167,6 +167,12 @@ const liveAgent = () => {
 
   // ---------- cracked games and programs ----------
   const cracked = require('../engine/lib/cracked');
+  await t('Git tools (ssh-keygen next to cp.exe) are not a cracked program', () => {
+    assert(!cracked.nameSignal('ssh-keygen.exe'), 'ssh-keygen matched');
+    assert(cracked.nameSignal('Photoshop.Keygen.exe'), 'real keygen not matched');
+    const cp = 'C:\\Program Files\\Git\\usr\\bin\\cp.exe';
+    if (fs.existsSync(cp)) { const s = cracked.programSignals(cp); assert(!s.length, JSON.stringify(s.map((x) => x.code))); }
+  });
   await t('crack names: real releases match, ordinary names do not', () => {
     const yes = ['Crack.1.1-ViTALiTY', 'Game-CODEX', '[FitGirl Repack]', 'FitGirl Repack', 'Game.v1.2-PLAZA', 'Hollow Knight-P2P', 'Step 1 - Disable Defender.exe', 'Worms.3D[www.wifi4games.com].exe', 'DefenderControl.exe', 'KMSpico.exe'];
     const no = ['Rune', 'Fairlight Audio Accelerator', 'Fairlight Studio Utility', 'P2P', 'Prophet Studio', 'Last Z', 'DaVinci Resolve', 'Windows Security Health', 'Codex', 'Codex Editor', 'Adobe Premiere Pro 2026', 'K Downloader'];
