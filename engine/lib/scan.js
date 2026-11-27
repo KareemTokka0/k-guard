@@ -5,7 +5,7 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const { threats, lower, record, DATA_DIR, writeJson, readJson } = require('./core');
+const { threats, lower, record, DATA_DIR, writeJson, readJson, settings } = require('./core');
 const { slow, arr } = require('./ps');
 
 // Recommended Attack Surface Reduction rules (Microsoft Learn ASR reference). action: 1 block, 2 audit.
@@ -164,7 +164,11 @@ async function run(opts = {}) {
     // Cracked games and programs already unpacked or installed.
     const { findCracked } = require('./cracked');
     const roots = [...new Set([...folders, ...defaultCrackRoots()])];
-    const games = findCracked(roots);
+    const keptList = (Array.isArray(settings.keptCracked) ? settings.keptCracked : []).map((k) => String(k).toLowerCase().replace(/\\+$/, ''));
+    const isKept = (g) => keptList.some((k) => { const f = String(g.folder).toLowerCase(); return f === k || f.startsWith(k + '\\'); });
+    const found = findCracked(roots);
+    const kept = found.filter(isKept), games = found.filter((g) => !isKept(g));
+    if (kept.length) add({ id: 'cracked-kept', severity: 'info', title: `${kept.length} لعبة مكركة إنت قررت تحتفظ بيها`, detail: kept.slice(0, 10).map((g) => `• ${g.folder}`).join('\n') + '\n\nK Guard سايبهم، بس بيراقبهم: أول مرة كل لعبة تشتغل هيسألك، ولو لعبة منهم حاولت تقرا الباسوردات أو تشغّل أوامر مخفية هيقتلها فورًا.', folders: kept });
     if (games.length) add({ id: 'cracked-installed', severity: 'danger', title: `${games.length} لعبة أو برنامج مكرك على الجهاز`, detail: games.slice(0, 10).map((g) => `• ${g.folder}`).join('\n') + '\n\nالنسخ المكركة الملغمة بتشتغل عادي وهي بتسرق في الخلفية. الأمان إنك تمسحها، ولو محتاج حاجة منها اشتريها أو نزّل النسخة المجانية الرسمية.', folders: games, fix: { by: 'user', ar: 'امسح الفولدرات دي (K Guard هيسألك قبل ما أي برنامج منها يشتغل)' } });
   }
 

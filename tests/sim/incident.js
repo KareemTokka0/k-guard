@@ -18,6 +18,17 @@ const DL = path.join(RUN, 'Downloads');
 const LOCAL = process.env.LOCALAPPDATA, ROAM = process.env.APPDATA, TEMP = process.env.TEMP;
 const results = [];
 const cleanup = [];
+
+// The installed K Guard watches the whole PC: it would catch these stand-ins itself, show the user real alerts and
+// quarantine them. Refuse to run next to it unless asked (--live), e.g. on a test PC.
+try {
+  const ns = execFileSync('netstat.exe', ['-ano', '-p', 'TCP'], { encoding: 'utf8', windowsHide: true });
+  if (/127\.0\.0\.1:17660\s+\S+\s+LISTENING/.test(ns) && !process.argv.includes('--live')) {
+    console.log('The installed K Guard is running on this PC. It would catch the simulator itself and alert the user.');
+    console.log('Run this on a PC without K Guard, or add --live to run anyway.');
+    process.exit(2);
+  }
+} catch { }
 const children = [];
 
 function pass(name, ok, detail) { results.push({ name, ok, detail }); console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? '  — ' + detail : ''}`); }

@@ -60,7 +60,7 @@ function renderLayers() {
 }
 
 function renderFindings() {
-  const f = (status.lastScan && status.lastScan.findings || []).filter((x) => x.severity !== 'info' || x.id === 'sac');
+  const f = (status.lastScan && status.lastScan.findings || []).filter((x) => x.severity !== 'info' || x.id === 'sac' || x.id === 'cracked-kept');
   $('#findCount').textContent = f.filter((x) => x.severity !== 'info').length || '';
   if (!status.lastScan) { $('#findings').innerHTML = '<div class="empty">الفحص الأول بيشتغل...</div>'; return; }
   if (!f.length) { $('#findings').innerHTML = '<div class="empty">مفيش مشاكل. كل حاجة تمام.</div>'; return; }
@@ -112,7 +112,14 @@ function describe(e) {
 }
 function renderFeed(el, list) {
   if (!list.length) { el.innerHTML = '<div class="empty">مفيش حاجة لسه.</div>'; return; }
-  el.innerHTML = list.map((e) => { const d = describe(e); return `<div class="ev"><span class="badge ${e.severity === 'error' ? 'warn' : e.severity}">${SEV[e.severity] || e.severity}</span><div><b>${esc(d.title)}${d.name ? ' — ' + esc(d.name) : ''}</b>${d.why ? `<div class="why">${esc(d.why)}</div>` : ''}${e.path || e.file ? `<div class="path">${esc(e.path || e.file)}</div>` : ''}</div><span class="t">${when(e.time)}</span></div>`; }).join('');
+  el.innerHTML = list.map((e) => { const d = describe(e); return `<div class="ev"><span class="badge ${e.severity === 'error' ? 'warn' : e.severity}">${SEV[e.severity] || e.severity}</span><div><b>${esc(d.title)}${d.name ? ' — ' + esc(d.name) : ''}</b>${d.why ? `<div class="why">${esc(d.why)}</div>` : ''}${e.path || e.file ? `<div class="path">${esc(e.path || e.file)}</div>` : ''}${e.type === 'defender' && (e.action === 'asr-block' || e.action === 'cfa-block') && e.path ? `<button class="small" data-allow="${esc(e.action.slice(0, 3))}" data-file="${esc(e.path)}">ده برنامج سليم، اسمح له</button>` : ''}</div><span class="t">${when(e.time)}</span></div>`; }).join('');
+  el.querySelectorAll('[data-allow]').forEach((b) => b.addEventListener('click', async () => {
+    if (!confirm('هتسمح للبرنامج ده بموافقة ويندوز:\n' + b.dataset.file + '\n\nاعمل كده بس لو إنت متأكد إنه سليم. K Guard هيفضل يراقب أي حاجة يعملها.')) return;
+    b.disabled = true; b.textContent = 'مستني موافقة ويندوز...';
+    const r = await act('allow-blocked', { kind: b.dataset.allow, file: b.dataset.file }).catch((e) => ({ ok: false, reason: e.message }));
+    toast(r.ok ? 'اتسمح له. جرّب تشغّله تاني' : r.declined ? 'اتلغت' : 'ما اتسمحش: ' + (r.reason || ''));
+    b.textContent = r.ok ? 'اتسمح له' : 'ده برنامج سليم، اسمح له'; b.disabled = !!r.ok;
+  }));
 }
 
 function renderQuarantine() {

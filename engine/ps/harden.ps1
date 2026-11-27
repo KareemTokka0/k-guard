@@ -51,7 +51,16 @@ $asrExclusions = @(
 $cfaApps = @(
   (Join-Path $LocalAppData 'Programs\K Downloader\K Downloader.exe')
 ) + @(Get-ChildItem -Path (Join-Path $LocalAppData 'Programs\K Downloader\resources\payload\bin'), (Join-Path $LocalAppData 'K Downloader\bin') -Filter *.exe -Recurse -ErrorAction SilentlyContinue | ForEach-Object FullName) +
-  @(Get-ChildItem -Path (Join-Path $LocalAppData 'Claude-Data') -Filter claude.exe -Recurse -ErrorAction SilentlyContinue | ForEach-Object FullName) |
+  @(Get-ChildItem -Path (Join-Path $LocalAppData 'Claude-Data') -Filter claude.exe -Recurse -ErrorAction SilentlyContinue | ForEach-Object FullName) +
+  # K Guard's own engine (Program Files, admin-only): it must be able to quarantine a file out of a protected folder.
+  @((Join-Path $env:ProgramFiles 'K Guard\bin\node.exe')) +
+  # Developer tools used to work inside the protected folders (Git, Node). They are interpreters, so the system
+  # service never trusts them automatically; they are allowed here by exact install path (admin-only folders) only.
+  @('Git\cmd\git.exe', 'Git\mingw64\bin\git.exe', 'Git\bin\bash.exe', 'Git\bin\sh.exe', 'Git\usr\bin\bash.exe', 'Git\usr\bin\sh.exe',
+    'Git\usr\bin\cp.exe', 'Git\usr\bin\mv.exe', 'Git\usr\bin\rm.exe', 'Git\usr\bin\mkdir.exe', 'Git\usr\bin\touch.exe', 'Git\usr\bin\tee.exe',
+    'Git\usr\bin\sed.exe', 'Git\usr\bin\cat.exe', 'Git\usr\bin\ln.exe', 'Git\usr\bin\tar.exe', 'Git\usr\bin\unzip.exe', 'Git\usr\bin\gzip.exe',
+    'Git\usr\bin\patch.exe', 'Git\usr\bin\rmdir.exe', 'Git\usr\bin\chmod.exe', 'Git\usr\bin\dos2unix.exe', 'Git\mingw64\libexec\git-core\git.exe',
+    'nodejs\node.exe' | ForEach-Object { Join-Path $env:ProgramFiles $_ }) |
   Where-Object { $_ -and (Test-Path $_) } | Select-Object -Unique
 # Folders arrive as one '|'-separated string when the script is started with -File.
 $protect = @($ProtectFolders | ForEach-Object { $_ -split '\|' } | Where-Object { $_ -and (Test-Path $_) })
@@ -109,7 +118,12 @@ if ($Mode -eq 'Apply') {
   if (-not (Test-Path -LiteralPath $baseline)) { Copy-Item $backup $baseline -Force }
   Step 'backup' 'ok' $backup
 
+  # Only write what differs: Tamper Protection logs event 5013 for every write to a protected setting, even when
+  # the value is already right, and the system service would show each one as a "tamper" warning.
+  $curPrefs = Get-MpPreference
   foreach ($k in $prefs.Keys) {
+    $now = $curPrefs.$k
+    if ($null -ne $now -and "$now" -eq "$($prefs[$k])") { Step "defender:$k" 'ok' "$($prefs[$k]) (already)"; continue }
     try { $arg = @{ $k = $prefs[$k] }; Set-MpPreference @arg; Step "defender:$k" 'ok' $prefs[$k] } catch { Step "defender:$k" 'failed' $_.Exception.Message }
   }
   try {

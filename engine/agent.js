@@ -6,7 +6,7 @@ const http = require('http');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 const core = require('./lib/core');
-const { VERSION, ROOT, DATA_DIR, record, recentEvents, bus, settings, saveSettings, state, readJson, writeJson } = core;
+const { VERSION, ROOT, DATA_DIR, record, recentEvents, bus, settings, saveSettings, state, readJson, writeJson, lower } = core;
 const ps = require('./lib/ps');
 const procguard = require('./lib/procguard');
 const filewatch = require('./lib/filewatch');
@@ -96,6 +96,16 @@ async function action(name, args = {}) {
     case 'unharden': return runElevated('harden', ['-Mode', 'Restore', '-UserHome', process.env.USERPROFILE, '-LocalAppData', process.env.LOCALAPPDATA]);
     case 'set-mode': if (args.mode === 'audit' || args.mode === 'strict') { if (args.mode === 'audit' && !(await decide.confirmElevated())) return { ok: false }; saveSettings({ mode: args.mode }); record('settings', 'warn', { mode: args.mode }); } return { ok: true, mode: settings.mode };
     case 'events': return recentEvents(args.limit || 200);
+    case 'allow-blocked': {
+      // Let one program that Windows blocked (ASR rule or protected folder) run, after UAC. Only a program that
+      // really appears in a recent block event can be allowed, so the dashboard cannot be used to allow anything else.
+      const kind = args.kind === 'cfa' ? 'cfa' : 'asr';
+      const seen = recentEvents(1000).some((e) => e.type === 'defender' && e.action === kind + '-block' && lower(e.path || '') === lower(String(args.file || '')));
+      if (!seen) return { ok: false, reason: 'not-blocked' };
+      const r = await runElevated('elevate', ['-Action', 'AllowFile', '-Kind', kind, '-File', args.file]);
+      if (r.code === 0) record('settings', 'warn', { action: 'user-allowed-' + kind, path: args.file, reasons: [{ code: 'USER_ALLOWED', ar: 'إنت سمحت للبرنامج ده بموافقة ويندوز. K Guard لسه بيراقب أي حاجة يعملها' }] });
+      return { ok: r.code === 0, declined: r.declined };
+    }
     default: throw new Error('unknown action');
   }
 }

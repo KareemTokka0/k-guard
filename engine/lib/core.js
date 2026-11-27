@@ -32,6 +32,9 @@ const DEFAULT_SETTINGS = {
   allowDelay: 8,
   quarantineCritical: true,
   removeMaliciousPersistence: true,
+  // Cracked games the user decided to keep. The check-up lists them as "kept" without lowering the score; the
+  // process guard still asks once per game file and still kills any attack chain a kept game starts.
+  keptCracked: [],
   testAutoAnswer: process.env.KG_TEST_ANSWER || ''
 };
 
