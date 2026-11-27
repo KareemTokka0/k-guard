@@ -1,0 +1,161 @@
+'use strict';
+// K Guard system service. Runs as SYSTEM from a scheduled task, so malware running as the user cannot stop it.
+//  1. Credential guard: kills any non-browser program that reads a browser's password, card or key files.
+//  2. Protection keeper: if Defender's protections are weakened (ASR rules removed, real-time off, a new
+//     exclusion added) it puts them back and reports it. Approved changes go through K Guard with UAC.
+//  3. Auto-trust: when an ASR or ransomware-protection block hits a program signed by a well-known publisher
+//     (an update of Claude, Chrome, Adobe...), it allows that exact file so daily work does not break.
+//  4. Watchdog: restarts the user-level agent if it stops.
+// It writes what it sees to %ProgramData%\K Guard\system-events.jsonl, which the agent shows to the user.
+process.env.KG_DATA = process.env.KG_DATA || require('path').join(process.env.ProgramData || 'C:\\ProgramData', 'K Guard');
+const fs = require('fs');
+const path = require('path');
+const { spawn, execFile } = require('child_process');
+const { threats, lower, DATA_DIR, readJson, writeJson } = require('./lib/core');
+const { PS, psArgs, urgent, arr } = require('./lib/ps');
+
+const EVENTS = path.join(DATA_DIR, 'system-events.jsonl');
+const HEART = path.join(DATA_DIR, 'system-heartbeat.txt');
+const PROFILE_BACKUP = path.join(DATA_DIR, 'backup', 'settings-latest.json');
+const CRED_FILES = threats.browserSecretFiles.map((p) => new RegExp(p, 'i'));
+const BROWSERS = new Set(threats.browsers.map(lower));
+const TRUSTED_SIGNERS = /^(Microsoft (Corporation|Windows)|Anthropic, PBC|Google LLC|Adobe Inc\.|OpenJS Foundation|Mozilla Corporation|Brave Software, Inc\.|Opera Norway AS|Johannes Schindelin|Python Software Foundation|NVIDIA Corporation|Intel Corporation|Advanced Micro Devices, Inc\.|Zoom Video Communications, Inc\.|Telegram FZ-LLC|WhatsApp LLC|Meta Platforms, Inc\.|Dropbox, Inc|Valve Corp\.|Epic Games Inc\.)$/;
+
+function log(type, severity, data) {
+  const ev = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 5), time: new Date().toISOString(), source: 'system', type, severity, ...data };
+  try { fs.appendFileSync(EVENTS, JSON.stringify(ev) + '\n'); } catch { }
+  return ev;
+}
+
+// ---------- 1. credential guard ----------
+const recentKills = new Map();
+async function onCredentialRead(d) {
+  const obj = d.ObjectName || '';
+  if (!CRED_FILES.some((r) => r.test(obj))) return;
+  const proc = d.ProcessName || '';
+  const name = lower(path.basename(proc));
+  if (BROWSERS.has(name)) return;
+  if (/\\k guard\\bin\\node\.exe$/i.test(proc)) return; // K Guard's own check-up counts saved passwords
+  const pid = parseInt(d.ProcessId, 16) || parseInt(d.ProcessId, 10);
+  if (!pid || recentKills.has(pid)) return;
+  // A program signed by Microsoft running from Windows itself (backup, indexer, Defender) is allowed.
+  let sig = null; try { sig = await urgent.call('sig', { path: proc }, 8000); } catch { }
+  if (sig && sig.status === 'Valid' && /^c:\\windows\\/i.test(proc) && /^Microsoft/.test(sig.signer || '')) return;
+  recentKills.set(pid, Date.now());
+  let killed = []; try { killed = arr(await urgent.call('kill', { pid, tree: true })); } catch { }
+  const q = /^c:\\(windows|program files)/i.test(proc) ? null : await require('./lib/quarantine').put(proc, 'credential-theft');
+  log('credential', 'critical', {
+    action: 'killed', file: obj, process: proc, pid, killed, quarantined: q && q.id, signature: sig && sig.status, user: d.SubjectUserName,
+    reasons: [{ code: 'CREDENTIAL_READ', ar: `برنامج غير المتصفح (${path.basename(proc)}) حاول يقرا ملف الباسوردات أو المفاتيح بتاع المتصفح. ده بالظبط اللي برامج السرقة بتعمله، فـ K Guard قتله فورًا` }]
+  });
+}
+
+// ---------- 2. protection keeper + 3. auto-trust ----------
+function runPs(args, timeout = 120000) {
+  return new Promise((resolve) => execFile(PS, args, { windowsHide: true, timeout, maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => resolve({ err, stdout: String(stdout || ''), stderr: String(stderr || '') })));
+}
+let keeping = false;
+async function keepProtections(reason) {
+  if (keeping) return; keeping = true;
+  try {
+    const r = await runPs(['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', `$p = Get-MpPreference; @{ asr = @($p.AttackSurfaceReductionRules_Ids).Count; cfa = [int]$p.EnableControlledFolderAccess; np = [int]$p.EnableNetworkProtection; rt = -not $p.DisableRealtimeMonitoring; exPath = @($p.ExclusionPath); exProc = @($p.ExclusionProcess); exExt = @($p.ExclusionExtension) } | ConvertTo-Json -Compress`]);
+    let cur; try { cur = JSON.parse(r.stdout); } catch { return; }
+    const approved = readJson(path.join(DATA_DIR, 'approved-exclusions.json'), { path: [], process: [], extension: [] });
+    const before = readJson(PROFILE_BACKUP, {});
+    const okList = (kind, list) => new Set([...(approved[kind] || []), ...arr(before['exclusion' + kind[0].toUpperCase() + kind.slice(1)])].filter(Boolean).map(lower));
+    const newEx = [
+      ...arr(cur.exPath).filter((x) => x && !/^N\/A/.test(x) && !okList('path').has(lower(x))).map((v) => ({ kind: 'ExclusionPath', v })),
+      ...arr(cur.exProc).filter((x) => x && !/^N\/A/.test(x) && !okList('process').has(lower(x))).map((v) => ({ kind: 'ExclusionProcess', v })),
+      ...arr(cur.exExt).filter((x) => x && !/^N\/A/.test(x) && !okList('extension').has(lower(x))).map((v) => ({ kind: 'ExclusionExtension', v }))
+    ];
+    for (const x of newEx) {
+      await runPs(['-NoProfile', '-Command', `Remove-MpPreference -${x.kind} '${String(x.v).replace(/'/g, "''")}'`]);
+      log('protection', 'critical', { action: 'exclusion-removed', kind: x.kind, value: x.v, reason, reasons: [{ code: 'NEW_EXCLUSION', ar: `حد ضاف استثناء في Defender (${x.v}) من غير موافقة K Guard. برامج السرقة بتعمل كده عشان Defender ما يفحصش فولدرها، فـ K Guard شاله` }] });
+    }
+    const applied = fs.existsSync(path.join(DATA_DIR, 'profile-applied.txt'));
+    if (applied && (cur.asr < 15 || cur.cfa !== 1 || cur.np !== 1 || !cur.rt)) {
+      const h = await runPs(['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'ps', 'harden.ps1'), '-Mode', 'Apply', ...profileArgs()], 300000);
+      log('protection', 'danger', { action: 'reapplied', reason, before: { asr: cur.asr, cfa: cur.cfa, np: cur.np, realtime: cur.rt }, ok: !h.err, reasons: [{ code: 'PROTECTION_WEAKENED', ar: 'حماية Defender اتقفل جزء منها من غير K Guard، فرجّعها تاني. لو إنت اللي قفلتها، استخدم لوحة K Guard عشان التغيير يتم بموافقتك' }] });
+    }
+  } finally { keeping = false; }
+}
+function profileArgs() {
+  const prof = readJson(path.join(DATA_DIR, 'install.json'), {});
+  const a = [];
+  if (prof.userHome) a.push('-UserHome', prof.userHome);
+  if (prof.localAppData) a.push('-LocalAppData', prof.localAppData);
+  if (prof.protectFolders && prof.protectFolders.length) a.push('-ProtectFolders', prof.protectFolders.join('|'));
+  return a;
+}
+
+async function autoTrust(id, d) {
+  const file = d.Path || d['Process Name'] || '';
+  if (!file || !fs.existsSync(file)) return;
+  let sig = null; try { sig = await urgent.call('sig', { path: file }, 8000); } catch { }
+  const signer = sig && sig.signer;
+  const kind = id === 1121 ? 'asr' : 'cfa';
+  if (sig && sig.status === 'Valid' && TRUSTED_SIGNERS.test(signer || '')) {
+    const ps = kind === 'asr' ? `Add-MpPreference -AttackSurfaceReductionOnlyExclusions '${file.replace(/'/g, "''")}'` : `Add-MpPreference -ControlledFolderAccessAllowedApplications '${file.replace(/'/g, "''")}'`;
+    await runPs(['-NoProfile', '-Command', ps]);
+    log('protection', 'info', { action: 'auto-trusted', kind, file, signer, target: d['Target'] || d.Target });
+  } else {
+    log('protection', 'warn', { action: kind + '-blocked', file, signer, signature: sig && sig.status, rule: d.ID, target: d.Target, reasons: [{ code: kind === 'asr' ? 'ASR_BLOCK' : 'CFA_BLOCK', ar: kind === 'asr' ? `Defender منع ${path.basename(file)} بقاعدة حماية متقدمة` : `Defender منع ${path.basename(file)} من تعديل ملفات في فولدر محمي` }] });
+  }
+}
+
+function onDefender(id, d) {
+  // 1116/1117 (detections) are shown by the user agent itself, which reads the Defender log too.
+  if (id === 1116 || id === 1117) return;
+  if (id === 1121 || id === 1123) autoTrust(id, d).catch(() => {});
+  else if (id === 5001 || id === 5007) setTimeout(() => keepProtections('event ' + id).catch(() => {}), 3000);
+  else if (id === 5013) log('protection', 'warn', { action: 'tamper-blocked', setting: d.Value, reasons: [{ code: 'TAMPER_BLOCKED', ar: 'حماية التلاعب في Defender منعت محاولة لتغيير إعداداته' }] });
+}
+
+// ---------- 4. watchdog ----------
+// The agent writes a heartbeat into the user's own data folder; install.json says where that is.
+function watchdog() {
+  const inst = readJson(path.join(DATA_DIR, 'install.json'), {});
+  if (!inst.localAppData) return;
+  // Only while that user is signed in (explorer.exe running in a session).
+  execFile('tasklist.exe', ['/FI', 'IMAGENAME eq explorer.exe', '/FO', 'CSV', '/NH'], { windowsHide: true }, (err, out) => {
+    if (err || !/explorer\.exe/i.test(String(out))) return;
+    const hb = readJson(path.join(inst.localAppData, 'K Guard', 'agent-heartbeat.json'), null);
+    const stale = !hb || Date.now() - Date.parse(hb.time) > 3 * 60000;
+    if (stale) {
+      execFile('schtasks.exe', ['/Run', '/TN', 'K Guard\\Agent'], { windowsHide: true }, () => {});
+      log('engine', 'warn', { action: 'agent-restarted', lastBeat: hb && hb.time });
+    }
+  });
+}
+
+// ---------- main ----------
+function startEvents() {
+  const child = spawn(PS, psArgs('watch-events.ps1'), { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  let buf = '';
+  child.stdout.setEncoding('utf8');
+  child.stdout.on('data', (chunk) => {
+    buf += chunk; let i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+      let m; try { m = JSON.parse(line); } catch { continue; }
+      if (m.type === 'event') {
+        if (m.id === 4663) onCredentialRead(m.data || {}).catch(() => {});
+        else onDefender(m.id, m.data || {});
+      } else if (m.type === 'error' || m.type === 'ready' || m.type === 'watching') log('engine', m.type === 'error' ? 'warn' : 'info', { message: 'event watcher ' + m.type, log: m.log, detail: m.message });
+    }
+  });
+  child.on('exit', (code) => { log('engine', 'warn', { message: 'event watcher restarted', code }); setTimeout(startEvents, 2000); });
+}
+
+function main() {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  log('engine', 'info', { message: 'K Guard system service started', version: require('./lib/core').VERSION });
+  startEvents();
+  setInterval(() => fs.writeFileSync(HEART, new Date().toISOString()), 30000).unref;
+  setInterval(() => keepProtections('periodic').catch(() => {}), 5 * 60000);
+  setInterval(watchdog, 60000);
+  setTimeout(() => keepProtections('start').catch(() => {}), 20000);
+}
+
+if (require.main === module) main();
+module.exports = { onCredentialRead, onDefender, CRED_FILES, log };
