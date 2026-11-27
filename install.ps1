@@ -1,0 +1,184 @@
+﻿# K Guard installer. Run through "Install K Guard.cmd" (it asks Windows for administrator rights once).
+#  1. copies K Guard to C:\Program Files\K Guard (only administrators can change it there)
+#  2. creates C:\ProgramData\K Guard (system service data, readable by users, writable by admins and SYSTEM)
+#  3. applies the hardening profile (engine\ps\harden.ps1 -Mode Apply), with a backup of the old settings
+#  4. registers two scheduled tasks: "K Guard\System" (SYSTEM, at start-up) and "K Guard\Agent" (every user, at sign-in)
+#  5. starts both and runs a self-test, then shows the result
+param(
+  [string]$UserHome = $env:USERPROFILE,
+  [string]$LocalAppData = $env:LOCALAPPDATA,
+  [string]$UserName = $env:USERNAME,
+  [string]$ProtectFolders = '',
+  [switch]$NoHarden,
+  [string]$LogFile = ''
+)
+$ErrorActionPreference = 'Stop'
+$src = $PSScriptRoot
+$dest = Join-Path $env:ProgramFiles 'K Guard'
+$data = Join-Path $env:ProgramData 'K Guard'
+$report = [ordered]@{ time = (Get-Date).ToString('o'); steps = New-Object System.Collections.ArrayList; selfTest = [ordered]@{} }
+function Step($n, $ok, $d) { [void]$report.steps.Add([ordered]@{ step = $n; ok = [bool]$ok; detail = "$d" }); Write-Host ("[{0}] {1} {2}" -f $(if ($ok) { 'OK' } else { '!!' }), $n, $d) }
+
+$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if (-not $isAdmin) {
+  # Started by the user: remember this user's folders, then run again as administrator (Windows asks once).
+  $log = Join-Path $env:TEMP 'kguard-install.log'
+  Remove-Item $log -ErrorAction SilentlyContinue
+  $q = { param($s) '"' + ($s -replace '"', '\"') + '"' }
+  $argLine = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (& $q $PSCommandPath),
+    '-UserHome', (& $q $UserHome), '-LocalAppData', (& $q $LocalAppData), '-UserName', (& $q $UserName), '-LogFile', (& $q $log)) -join ' '
+  if ($ProtectFolders) { $argLine += ' -ProtectFolders ' + (& $q $ProtectFolders) }
+  if ($NoHarden) { $argLine += ' -NoHarden' }
+  Write-Host 'Installing K Guard. Windows will ask for permission...'
+  try { $p = Start-Process powershell.exe -Verb RunAs -ArgumentList $argLine -Wait -PassThru -ErrorAction Stop } catch { Write-Host 'Permission was not given. Nothing was changed.'; exit 99 }
+  if (Test-Path $log) { Get-Content $log }
+  exit $p.ExitCode
+}
+if ($LogFile) { Start-Transcript -LiteralPath $LogFile -Force | Out-Null }
+
+# ---------- stop a running copy ----------
+foreach ($t in 'Agent', 'System') { schtasks /End /TN "K Guard\$t" 2>$null | Out-Null }
+Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.ExecutablePath -like "$dest\*" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+Start-Sleep -Milliseconds 800
+
+# ---------- 1. files ----------
+try {
+  New-Item -ItemType Directory -Force -Path $dest | Out-Null
+  foreach ($d in 'bin', 'engine', 'ui') { robocopy (Join-Path $src $d) (Join-Path $dest $d) /MIR /NFL /NDL /NJH /NJS /NP | Out-Null; if ($LASTEXITCODE -ge 8) { throw "robocopy $d failed ($LASTEXITCODE)" } }
+  foreach ($f in 'install.ps1', 'uninstall.ps1', 'CLAUDE.md') { if (Test-Path (Join-Path $src $f)) { Copy-Item (Join-Path $src $f) $dest -Force } }
+  # Program Files inherits admin-only write; make sure nothing below grants users more.
+  icacls $dest /reset /T /Q | Out-Null
+  Step 'files' $true $dest
+} catch { Step 'files' $false $_.Exception.Message; throw }
+
+# ---------- 2. data folder ----------
+try {
+  New-Item -ItemType Directory -Force -Path $data, (Join-Path $data 'Quarantine'), (Join-Path $data 'backup') | Out-Null
+  icacls $data /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' /Q | Out-Null
+  # Quarantine: users may not even read it.
+  icacls (Join-Path $data 'Quarantine') /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /Q | Out-Null
+  if (-not $ProtectFolders) { $ProtectFolders = (@('D:\P R O') | Where-Object { Test-Path $_ }) -join '|' }
+  $inst = [ordered]@{ version = (Get-Content (Join-Path $dest 'engine\lib\core.js') -Raw | Select-String "VERSION = '([^']+)'").Matches[0].Groups[1].Value; installed = (Get-Date).ToString('o'); userName = $UserName; userHome = $UserHome; localAppData = $LocalAppData; protectFolders = @($ProtectFolders -split '\|' | Where-Object { $_ }) }
+  $inst | ConvertTo-Json | Set-Content (Join-Path $data 'install.json') -Encoding UTF8
+  Step 'data' $true $data
+} catch { Step 'data' $false $_.Exception.Message }
+
+# ---------- 3. hardening ----------
+if (-not $NoHarden) {
+  $hr = Join-Path $data 'harden-install.json'
+  & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $dest 'engine\ps\harden.ps1') -Mode Apply -UserHome $UserHome -LocalAppData $LocalAppData -ProtectFolders $ProtectFolders -Report $hr | Out-Null
+  $h = Get-Content $hr -Raw | ConvertFrom-Json
+  $failed = @($h.steps | Where-Object { $_.status -eq 'failed' })
+  Step 'hardening' ($failed.Count -eq 0) ("{0} steps, {1} failed {2}" -f @($h.steps).Count, $failed.Count, (($failed | ForEach-Object { $_.step + ': ' + $_.detail }) -join '; '))
+}
+
+# ---------- 4. scheduled tasks ----------
+$node = Join-Path $dest 'bin\node.exe'
+function Register-KgTask($name, $xml) {
+  $file = Join-Path $env:TEMP "kguard-$name.xml"
+  [IO.File]::WriteAllText($file, $xml, [Text.Encoding]::Unicode)
+  schtasks /Create /TN "K Guard\$name" /XML $file /F | Out-Null
+  $ok = $LASTEXITCODE -eq 0
+  Remove-Item $file -Force
+  Step "task:$name" $ok ''
+}
+$esc = { param($s) [Security.SecurityElement]::Escape($s) }
+$common = @"
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <RestartOnFailure><Interval>PT1M</Interval><Count>999</Count></RestartOnFailure>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <Enabled>true</Enabled>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <AllowHardTerminate>true</AllowHardTerminate>
+"@
+Register-KgTask 'System' @"
+<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo><Description>K Guard system service: credential guard, protection keeper, watchdog.</Description><Author>K Guard</Author></RegistrationInfo>
+  <Triggers><BootTrigger><Enabled>true</Enabled></BootTrigger></Triggers>
+  <Principals><Principal id="Author"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
+  <Settings>$common
+    <Priority>4</Priority>
+  </Settings>
+  <Actions Context="Author"><Exec><Command>$(& $esc $node)</Command><Arguments>"$(& $esc (Join-Path $dest 'engine\system.js'))"</Arguments><WorkingDirectory>$(& $esc $dest)</WorkingDirectory></Exec></Actions>
+</Task>
+"@
+# The agent runs in each user's session without a console window: conhost --headless hosts node invisibly.
+# (K Guard's own process rule allows this one command line: it points into Program Files\K Guard.)
+Register-KgTask 'Agent' @"
+<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo><Description>K Guard agent: process, download, start-up and file guards, alerts and dashboard.</Description><Author>K Guard</Author></RegistrationInfo>
+  <Triggers>
+    <LogonTrigger><Enabled>true</Enabled></LogonTrigger>
+  </Triggers>
+  <Principals><Principal id="Author"><GroupId>S-1-5-32-545</GroupId><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
+  <Settings>$common
+    <Priority>5</Priority>
+  </Settings>
+  <Actions Context="Author"><Exec><Command>%SystemRoot%\System32\conhost.exe</Command><Arguments>--headless "$(& $esc $node)" "$(& $esc (Join-Path $dest 'engine\agent.js'))"</Arguments><WorkingDirectory>$(& $esc $dest)</WorkingDirectory></Exec></Actions>
+</Task>
+"@
+
+# Start menu shortcut that opens the dashboard.
+try {
+  $lnk = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\K Guard.lnk'
+  $s = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
+  $s.TargetPath = Join-Path $env:SystemRoot 'System32\conhost.exe'
+  $s.Arguments = "--headless `"$node`" `"$(Join-Path $dest 'engine\agent.js')`" --open"
+  $s.WorkingDirectory = $dest; $s.Description = 'K Guard'
+  $s.IconLocation = Join-Path $env:SystemRoot 'System32\shell32.dll,77'
+  $s.Save()
+  Step 'shortcut' $true $lnk
+} catch { Step 'shortcut' $false $_.Exception.Message }
+
+# ---------- 5. start and self-test ----------
+# Stop a development copy of the agent so the installed one owns the dashboard port.
+Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -match 'engine[\\/]agent\.js' -and $_.ExecutablePath -notlike "$dest\*" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+schtasks /Run /TN 'K Guard\System' | Out-Null
+schtasks /Run /TN 'K Guard\Agent' | Out-Null
+$agentUp = { [bool](Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -match 'agent\.js' -and $_.ExecutablePath -like "$dest\*" }) }
+for ($i = 0; $i -lt 10 -and -not (& $agentUp); $i++) { Start-Sleep -Milliseconds 700 }
+if (-not (& $agentUp)) {
+  # An on-demand run of a group task may not reach the desktop; Explorer starts the shortcut as the signed-in
+  # user, without administrator rights, and opens the dashboard.
+  Start-Process explorer.exe -ArgumentList "`"$lnk`""
+}
+Start-Sleep -Seconds 8
+
+$st = $report.selfTest
+$st.systemService = [bool](Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -match 'system\.js' -and $_.ExecutablePath -like "$dest\*" })
+$st.agent = [bool](Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -match 'agent\.js' -and $_.ExecutablePath -like "$dest\*" })
+$p = Get-MpPreference
+$st.asrRules = @($p.AttackSurfaceReductionRules_Ids).Count
+$st.controlledFolders = [int]$p.EnableControlledFolderAccess
+$st.networkProtection = [int]$p.EnableNetworkProtection
+$st.auditFileSystem = ((auditpol /get /subcategory:"{0CCE921D-69AE-11D9-BED3-505054503030}" /r | ConvertFrom-Csv) | Select-Object -First 1).'Inclusion Setting'
+
+# Credential guard: a harmless non-browser program opens Chrome's password file for reading. The system service
+# must end it within seconds.
+$login = Join-Path $LocalAppData 'Google\Chrome\User Data\Default\Login Data'
+if (Test-Path -LiteralPath $login) {
+  $tdir = Join-Path $env:TEMP 'KGuardSelfTest'; New-Item -ItemType Directory -Force $tdir | Out-Null
+  $tnode = Join-Path $tdir 'kg-selftest.exe'; Copy-Item $node $tnode -Force
+  $js = "const fs=require('fs');try{const fd=fs.openSync(process.argv[1],'r');const b=Buffer.alloc(16);fs.readSync(fd,b,0,16,0);}catch(e){};setTimeout(()=>{},20000)"
+  $tp = Start-Process -FilePath $tnode -ArgumentList '-e', "`"$js`"", "`"$login`"" -PassThru -WindowStyle Hidden
+  $killed = $false
+  for ($i = 0; $i -lt 30; $i++) { Start-Sleep -Milliseconds 500; if ($tp.HasExited) { $killed = $true; break } }
+  if (-not $tp.HasExited) { Stop-Process -Id $tp.Id -Force -ErrorAction SilentlyContinue }
+  $st.credentialGuard = if ($killed) { 'killed the test program' } else { 'did NOT stop the test program' }
+  Start-Sleep -Milliseconds 500
+  Remove-Item $tdir -Recurse -Force -ErrorAction SilentlyContinue
+} else { $st.credentialGuard = 'skipped (no Chrome profile)' }
+
+$ok = $st.systemService -and $st.agent -and $st.asrRules -ge 15 -and $st.controlledFolders -eq 1 -and $st.networkProtection -eq 1 -and ($st.credentialGuard -notmatch 'NOT')
+Step 'self-test' $ok ($st | ConvertTo-Json -Compress)
+$report.ok = $ok
+$report | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $data 'install-report.json') -Encoding UTF8
+# A copy the user (and Claude) can read without admin rights.
+try { $report | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $LocalAppData 'K Guard\install-report.json') -Encoding UTF8 } catch { }
+if ($LogFile) { try { Stop-Transcript | Out-Null } catch { } }
+if ($ok) { exit 0 } else { exit 1 }

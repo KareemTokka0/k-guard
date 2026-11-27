@@ -61,7 +61,9 @@ function assess(p) {
     reasons.push({ code: 'MSBUILD_RELOCATED', ar: 'نسخة من MSBuild (أداة مايكروسوفت للمبرمجين) شغالة من برّه مكانها الطبيعي. ده بالظبط اللي برنامج سرقة الباسوردات عمله على جهازك' });
     action = 'kill';
   }
-  if (name === 'conhost.exe' && /--headless/.test(cmd)) {
+  // K Guard's own agent is started exactly this way from Program Files (admin-only), so that one is allowed.
+  const ownAgent = /--headless\s+"?c:\\program files\\k guard\\bin\\node\.exe"?\s+"?c:\\program files\\k guard\\engine\\agent\.js"?(\s+--open)?\s*$/.test(cmd);
+  if (name === 'conhost.exe' && /--headless/.test(cmd) && !ownAgent) {
     reasons.push({ code: 'HEADLESS_CONSOLE', ar: 'نافذة أوامر مخفية (conhost --headless)، ودي حيلة برامج التحميل الخبيثة عشان تشتغل من غير ما تشوفها' });
     action = 'kill';
   }
