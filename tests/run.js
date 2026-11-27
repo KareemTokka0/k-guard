@@ -165,6 +165,25 @@ const liveAgent = () => {
     } finally { await sleep(300); fs.rmSync(zt, { recursive: true, force: true }); fs.rmSync(stage, { recursive: true, force: true }); }
   });
 
+  // ---------- ransomware bait ----------
+  await t('ransomware bait: reads and Explorer are left alone, a writer is killed', async () => {
+    const sys = require('../engine/system');
+    const bait = path.join(os.tmpdir(), 'kg-bait-test.docx');
+    sys._setCanaries([bait]);
+    const child = spawn(process.execPath, ['-e', 'setTimeout(()=>{},30000)'], { stdio: 'ignore' });
+    await sleep(500);
+    const ev = (mask, proc, pid) => ({ ObjectName: bait, AccessMask: mask, ProcessName: proc, ProcessId: '0x' + pid.toString(16), SubjectUserName: 'test' });
+    await sys.onCanaryTouch(ev('0x1', process.execPath, child.pid));
+    assert(alive(child.pid), 'killed on a read');
+    await sys.onCanaryTouch(ev('0x10000', 'C:\\Windows\\explorer.exe', child.pid));
+    assert(alive(child.pid), 'explorer path treated as attacker');
+    await sys.onCanaryTouch(ev('0x2', process.execPath, child.pid));
+    await sleep(800);
+    const dead = !alive(child.pid); try { child.kill(); } catch { }
+    assert(dead, 'writer not killed');
+    return 'writer killed, signed runtime not quarantined';
+  });
+
   // ---------- cracked games and programs ----------
   const cracked = require('../engine/lib/cracked');
   await t('Git tools (ssh-keygen next to cp.exe) are not a cracked program', () => {

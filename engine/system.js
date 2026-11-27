@@ -144,6 +144,77 @@ function onDefender(id, d) {
   else if (id === 5013) log('protection', 'warn', { action: 'tamper-blocked', setting: d.Value, reasons: [{ code: 'TAMPER_BLOCKED', ar: 'حماية التلاعب في Defender منعت محاولة لتغيير إعداداته' }] });
 }
 
+// ---------- 5. ransomware bait ----------
+// canaries.ps1 plants hidden decoys with a write/delete audit rule; Windows logs 4663 when anything changes one.
+// Encrypting, renaming or deleting a decoy is what ransomware does first, so that program is killed at once.
+const CANARY_LIST = path.join(DATA_DIR, 'canaries.json');
+let canaries = new Set();
+let restoringUntil = 0;
+const loadCanaries = () => { canaries = new Set(arr(readJson(CANARY_LIST, [])).map(lower)); };
+// Names sort first and last in a folder, the two ends ransomware usually starts from. No Desktop: decoys there
+// would show as icons if hidden files are visible.
+const CANARY_NAMES = ['!!! K Guard - do not touch.docx', 'zzz K Guard - do not touch.xlsx'];
+const CANARY_BODY = 'K Guard ransomware bait. If this file changes, the program that changed it is stopped.\r\n' + 'K'.repeat(4096);
+function canaryPaths(inst) {
+  const dirs = ['Documents', 'Pictures'].map((d) => path.join(inst.userHome, d)).concat(arr(inst.protectFolders));
+  const out = [];
+  for (const d of dirs) { try { if (fs.statSync(d).isDirectory()) for (const n of CANARY_NAMES) out.push(path.join(d, n)); } catch { } }
+  return out;
+}
+async function plantCanaries(reason) {
+  const inst = readJson(path.join(DATA_DIR, 'install.json'), {});
+  if (!inst.userHome) return;
+  restoringUntil = Date.now() + 60000;
+  try {
+    const files = [];
+    for (const f of canaryPaths(inst)) {
+      try {
+        let same = false; try { same = fs.readFileSync(f, 'utf8') === CANARY_BODY; } catch { }
+        if (!same) {
+          // A hidden file cannot be replaced with a plain create on Windows: open the existing one and truncate it.
+          if (fs.existsSync(f)) { const fd = fs.openSync(f, 'r+'); fs.ftruncateSync(fd, 0); fs.writeSync(fd, CANARY_BODY, 0); fs.closeSync(fd); }
+          else fs.writeFileSync(f, CANARY_BODY);
+        }
+        files.push(f);
+      } catch { }
+    }
+    const r = await runPs(['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'ps', 'canaries.ps1'), '-Files', files.join('|')], 120000);
+    let armed = []; try { armed = arr(JSON.parse(String(r.stdout || '').trim() || '[]')); } catch { }
+    writeJson(CANARY_LIST, armed);
+    loadCanaries();
+    if (reason !== 'periodic' || armed.length !== files.length) log('engine', armed.length === files.length ? 'info' : 'warn', { message: 'ransomware bait planted', count: armed.length, wanted: files.length, reason });
+  } finally { restoringUntil = Date.now() + 5000; }
+}
+// 4663 AccessMask bits: WriteData 0x2, AppendData 0x4, DELETE 0x10000.
+const WRITE_MASK = 0x2 | 0x4 | 0x10000;
+const canaryKills = new Map();
+async function onCanaryTouch(d) {
+  const mask = parseInt(String(d.AccessMask || '0'), 16) || 0;
+  if (!(mask & WRITE_MASK)) return; // opened for reading (indexer, antivirus, backup)
+  const proc = d.ProcessName || '';
+  const pid = parseInt(d.ProcessId, 16) || parseInt(d.ProcessId, 10);
+  const name = lower(path.basename(proc));
+  // K Guard's own restore run, and the user deleting or moving a decoy by hand in Explorer: put it back, no kill.
+  if (Date.now() < restoringUntil || !proc || !pid || pid <= 4) return;
+  if (name === 'explorer.exe' && /^c:\\windows\\explorer\.exe$/i.test(proc)) {
+    log('ransomware', 'info', { action: 'bait-touched-by-user', file: d.ObjectName });
+    setTimeout(() => plantCanaries('user-touched').catch(() => {}), 5000);
+    return;
+  }
+  const last = canaryKills.get(pid); if (last && Date.now() - last < 60000) return;
+  canaryKills.set(pid, Date.now());
+  let sig = null; try { sig = await urgent.call('sig', { path: proc }, 8000); } catch { }
+  let killed = []; try { killed = arr(await urgent.call('kill', { pid, tree: true })); } catch { }
+  killed = killed.map((k) => (k && typeof k === 'object' ? (k.pid || k.Id || k.ProcessId || JSON.stringify(k)) : k));
+  const signedRuntime = sig && sig.status === 'Valid' && TRUSTED_SIGNERS.test(sig.signer || '');
+  const q = /^c:\\(windows|program files|programdata\\microsoft\\)/i.test(proc) || signedRuntime ? null : await require('./lib/quarantine').put(proc, 'ransomware');
+  log('ransomware', 'critical', {
+    action: 'killed', file: d.ObjectName, process: proc, pid, killed, quarantined: q && q.id, signature: sig && sig.status, user: d.SubjectUserName,
+    reasons: [{ code: 'RANSOMWARE_BAIT', ar: `البرنامج ده (${path.basename(proc)}) حاول يغيّر أو يمسح ملف طُعم مخفي K Guard حاطه عشان يمسك برامج الفدية. ده أول حاجة برامج تشفير الملفات بتعملها، فـ K Guard قتله فورًا قبل ما يكمّل على ملفاتك` }]
+  });
+  setTimeout(() => plantCanaries('after-attack').catch(() => {}), 3000);
+}
+
 // ---------- 4. watchdog ----------
 // The agent writes a heartbeat into the user's own data folder; install.json says where that is.
 function watchdog() {
@@ -172,7 +243,11 @@ function startEvents() {
       const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
       let m; try { m = JSON.parse(line); } catch { continue; }
       if (m.type === 'event') {
-        if (m.id === 4663) onCredentialRead(m.data || {}).catch(() => {});
+        if (m.id === 4663) {
+          const obj = lower((m.data && m.data.ObjectName) || '');
+          if (canaries.has(obj)) onCanaryTouch(m.data).catch(() => {});
+          else onCredentialRead(m.data || {}).catch(() => {});
+        }
         else onDefender(m.id, m.data || {});
       } else if (m.type === 'error' || m.type === 'ready' || m.type === 'watching') log('engine', m.type === 'error' ? 'warn' : 'info', { message: 'event watcher ' + m.type, log: m.log, detail: m.message });
     }
@@ -202,7 +277,11 @@ function main() {
   setInterval(() => refreshAudit().catch(() => {}), 2 * 60000);
   setTimeout(() => refreshAudit().catch(() => {}), 30000);
   setTimeout(() => keepProtections('start').catch(() => {}), 20000);
+  // Ransomware bait: plant at start, check and restore every 30 minutes.
+  loadCanaries();
+  setTimeout(() => plantCanaries('start').catch(() => {}), 40000);
+  setInterval(() => plantCanaries('periodic').catch(() => {}), 30 * 60000);
 }
 
 if (require.main === module) main();
-module.exports = { onCredentialRead, onDefender, CRED_FILES, log };
+module.exports = { onCredentialRead, onDefender, onCanaryTouch, CRED_FILES, log, _canaries: () => canaries, _setCanaries: (list) => { canaries = new Set(list.map(lower)); } };
