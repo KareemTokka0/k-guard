@@ -11,6 +11,8 @@ const { urgent, arr, PS, psArgs } = require('./ps');
 const { readZone, sourceRisk } = require('./reputation');
 const decide = require('./decide');
 const quarantine = require('./quarantine');
+const sandbox = require('./sandbox');
+const cracked = require('./cracked');
 
 const ARCHIVE_TEMP = regexList(threats.archiveTempPathPatterns);
 const LOLBINS = new Set(threats.lolbins);
@@ -57,6 +59,17 @@ function assess(p) {
     else if (z.hasMotw && z.zone >= 3) { reasons.push({ code: 'DOWNLOADED_EXEC', ar: `برنامج نازل من النت${z.hostUrl ? ' (' + safeHost(z.hostUrl) + ')' : ''} وبيشتغل من فولدر التنزيلات` }); action = 'check'; }
   }
 
+  // Cracked games and programs, wherever they were unpacked (on this PC they ran from D:\temp\...).
+  if (lp && !/^c:\\windows\\|^c:\\program files\\windowsapps\\/.test(lp) && !isDevTool(p) && /\.(exe|scr|com)$/.test(lp)) {
+    const cs = cracked.programSignalsCached(p.path);
+    if (cs.some((s) => s.code === 'DISABLE_AV_TOOL')) {
+      reasons.push(...cs.filter((s) => s.code === 'DISABLE_AV_TOOL'));
+      action = 'kill';
+    } else if (cs.reduce((a, s) => a + s.weight, 0) >= 3) {
+      reasons.push(...cs.slice(0, 3), { code: 'CRACKED_PROGRAM', ar: 'ده برنامج أو لعبة مكركة. الكراكات هي أكبر باب لبرامج سرقة الباسوردات، والنسخة الملغمة بتشتغل عادي وفي نفس الوقت بتسرق في الخلفية' });
+      action = action || 'ask';
+    }
+  }
   if (name === 'msbuild.exe' && lp && !DOTNET_HOME.some((h) => lp.startsWith(h))) {
     reasons.push({ code: 'MSBUILD_RELOCATED', ar: 'نسخة من MSBuild (أداة مايكروسوفت للمبرمجين) شغالة من برّه مكانها الطبيعي. ده بالظبط اللي برنامج سرقة الباسوردات عمله على جهازك' });
     action = 'kill';
@@ -112,7 +125,9 @@ async function onProcess(p) {
   if (procs.size > MAX) { const first = procs.keys().next().value; procs.delete(first); }
   const a = assess(p);
   if (!a.reasons.length) { if (a.tainted) p.taint = a.tainted.taint; return; }
-  if (isArchiveTemp(p.path) || a.reasons.some((r) => r.code === 'RISKY_SOURCE' || r.code === 'SUSPICIOUS_SOURCE')) p.taint = { root: p.pid, why: a.reasons[0].code };
+  // Programs from archives, risky sites or cracks taint their whole family: if the user lets one run, any
+  // system tool it starts later is judged as part of a possible attack chain.
+  if (isArchiveTemp(p.path) || a.reasons.some((r) => ['RISKY_SOURCE', 'SUSPICIOUS_SOURCE', 'CRACKED_PROGRAM'].includes(r.code))) p.taint = { root: p.pid, why: a.reasons[0].code };
   else if (a.tainted) p.taint = a.tainted.taint;
 
   if (a.action === 'kill') return killChain(p, a);
@@ -199,8 +214,16 @@ async function askAbout(p, a) {
   const answer = await decide.ask({
     kind: 'process', severity: sig.status === 'HashMismatch' ? 'critical' : 'danger',
     title: 'K Guard وقّف برنامج قبل ما يشتغل',
-    file: p.path, name: path.basename(p.path || p.name || ''), reasons, sha256: sha, signature: sig
+    file: p.path, name: path.basename(p.path || p.name || ''), reasons, sha256: sha, signature: sig,
+    sandbox: sandbox.available() && /\.exe$/i.test(p.path || '')
   });
+  if (answer === 'sandbox') {
+    // Stop it here, run it there: the copy on this PC never continues.
+    let killed = []; try { killed = arr(await urgent.call('kill', { pid: p.pid, tree: true })); } catch { }
+    const r = sandbox.open(p.path);
+    record('process', 'warn', { action: 'sent-to-sandbox', pid: p.pid, path: p.path, sha256: sha, killed, sandbox: r.ok, reasons });
+    return;
+  }
   if (answer === 'allow') {
     await resume(frozen);
     if (sha) { state.trusted.push({ sha256: sha, path: p.path, time: new Date().toISOString() }); saveState(); }

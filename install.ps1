@@ -37,7 +37,9 @@ if (-not $isAdmin) {
 if ($LogFile) { Start-Transcript -LiteralPath $LogFile -Force | Out-Null }
 
 # ---------- stop a running copy ----------
-foreach ($t in 'Agent', 'System') { schtasks /End /TN "K Guard\$t" 2>$null | Out-Null }
+# (Windows PowerShell 5.1 turns a native command's redirected stderr into a terminating error under 'Stop', and
+# schtasks writes to stderr when the task does not exist yet, so run it with 'Continue'.)
+& { $ErrorActionPreference = 'Continue'; foreach ($t in 'Agent', 'System') { schtasks /End /TN "K Guard\$t" 2>$null | Out-Null } }
 Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.ExecutablePath -like "$dest\*" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 Start-Sleep -Milliseconds 800
 
@@ -66,10 +68,17 @@ try {
 # ---------- 3. hardening ----------
 if (-not $NoHarden) {
   $hr = Join-Path $data 'harden-install.json'
-  & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $dest 'engine\ps\harden.ps1') -Mode Apply -UserHome $UserHome -LocalAppData $LocalAppData -ProtectFolders $ProtectFolders -Report $hr | Out-Null
-  $h = Get-Content $hr -Raw | ConvertFrom-Json
-  $failed = @($h.steps | Where-Object { $_.status -eq 'failed' })
-  Step 'hardening' ($failed.Count -eq 0) ("{0} steps, {1} failed {2}" -f @($h.steps).Count, $failed.Count, (($failed | ForEach-Object { $_.step + ': ' + $_.detail }) -join '; '))
+  # An empty string is dropped when passed to a native program, so -ProtectFolders is only added when it has a value
+  # (otherwise harden.ps1 fails with "Missing an argument for parameter 'ProtectFolders'").
+  $hArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $dest 'engine\ps\harden.ps1'), '-Mode', 'Apply', '-UserHome', $UserHome, '-LocalAppData', $LocalAppData, '-Report', $hr)
+  if ($ProtectFolders) { $hArgs += '-ProtectFolders', $ProtectFolders }
+  Remove-Item $hr -Force -ErrorAction SilentlyContinue
+  & powershell.exe @hArgs | Out-Null
+  try {
+    $h = Get-Content $hr -Raw -ErrorAction Stop | ConvertFrom-Json
+    $failed = @($h.steps | Where-Object { $_.status -eq 'failed' })
+    Step 'hardening' ($failed.Count -eq 0) ("{0} steps, {1} failed {2}" -f @($h.steps).Count, $failed.Count, (($failed | ForEach-Object { $_.step + ': ' + $_.detail }) -join '; '))
+  } catch { Step 'hardening' $false "harden.ps1 wrote no report (exit $LASTEXITCODE)" }
 }
 
 # ---------- 4. scheduled tasks ----------
@@ -88,7 +97,7 @@ $common = @"
     <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
     <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
     <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
-    <RestartOnFailure><Interval>PT1M</Interval><Count>999</Count></RestartOnFailure>
+    <RestartOnFailure><Interval>PT1M</Interval><Count>255</Count></RestartOnFailure>
     <StartWhenAvailable>true</StartWhenAvailable>
     <Enabled>true</Enabled>
     <AllowStartOnDemand>true</AllowStartOnDemand>

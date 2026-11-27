@@ -67,8 +67,9 @@ function watchDefender() {
         const ev = record('defender', 'critical', { action: m.id === 1116 ? 'detected' : 'acted', threat: d['Threat Name'], path: d.Path, process: d['Process Name'], actionName: d['Action Name'], reasons: [{ code: 'DEFENDER_DETECTION', ar: `Defender لقى برنامج خبيث (${d['Threat Name'] || 'مش معروف'})${m.id === 1117 ? ' وتعامل معاه: ' + (d['Action Name'] || '') : ''}` }] });
         if (m.id === 1116) bus.emit('alert', { kind: 'defender', event: ev, title: 'Defender لقى برنامج خبيث', body: `${d['Threat Name'] || ''}\n${String(d.Path || '').split(';')[0]}` });
       } else if (m.id === 1121 || m.id === 1123) {
-        const file = d.Path || '';
-        record('defender', 'warn', { action: m.id === 1121 ? 'asr-block' : 'cfa-block', path: file, target: d.Target, reasons: [{ code: m.id === 1121 ? 'ASR_BLOCK' : 'CFA_BLOCK', ar: m.id === 1121 ? `قاعدة حماية متقدمة منعت ${file.split('\\').pop()}` : `${file.split('\\').pop()} اتمنع من تعديل ملفات في فولدر محمي` }] });
+        // 1121: Path = blocked file. 1123: Path = the protected file, Process Name = the program that was stopped.
+        const file = (m.id === 1123 ? d['Process Name'] : d.Path) || '';
+        record('defender', 'warn', { action: m.id === 1121 ? 'asr-block' : 'cfa-block', path: file, target: m.id === 1123 ? d.Path : d['Process Name'], reasons: [{ code: m.id === 1121 ? 'ASR_BLOCK' : 'CFA_BLOCK', ar: m.id === 1121 ? `قاعدة حماية متقدمة منعت ${file.split('\\').pop()}` : `${file.split('\\').pop()} اتمنع من تعديل ملفات في فولدر محمي` }] });
       }
     }
   });

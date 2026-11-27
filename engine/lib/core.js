@@ -36,7 +36,8 @@ const DEFAULT_SETTINGS = {
 };
 
 function readJson(file, fallback) {
-  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
+  // Windows PowerShell 5.1's Set-Content -Encoding UTF8 writes a BOM, which JSON.parse rejects.
+  try { return JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')); } catch { return fallback; }
 }
 function writeJson(file, value) {
   const tmp = file + '.' + process.pid + '.tmp';
@@ -45,6 +46,11 @@ function writeJson(file, value) {
 }
 
 const settings = Object.assign({}, DEFAULT_SETTINGS, readJson(SETTINGS, {}));
+// A broken setting must never leave the downloads unwatched: fall back to the default folders.
+const badWatch = !Array.isArray(settings.watchDownloads) || !settings.watchDownloads.some((d) => d && fs.existsSync(d));
+if (badWatch) settings.watchDownloads = DEFAULT_SETTINGS.watchDownloads;
+settings.watchDownloads = settings.watchDownloads.filter((d) => d && fs.existsSync(d));
+if (!['strict', 'audit'].includes(settings.mode)) settings.mode = 'strict';
 function saveSettings(patch) { Object.assign(settings, patch); writeJson(SETTINGS, settings); }
 
 const state = Object.assign({ trusted: [], persistenceBaseline: null, alerts: 0 }, readJson(STATE, {}));

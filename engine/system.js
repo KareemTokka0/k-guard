@@ -11,7 +11,13 @@ process.env.KG_DATA = process.env.KG_DATA || require('path').join(process.env.Pr
 const fs = require('fs');
 const path = require('path');
 const { spawn, execFile } = require('child_process');
-const { threats, lower, DATA_DIR, readJson, writeJson } = require('./lib/core');
+const { threats, lower, DATA_DIR, ROOT, readJson, writeJson } = require('./lib/core');
+// K Guard's own node.exe (Program Files, admin-only). A path match on "\K Guard\bin\node.exe" anywhere would let any
+// copy of the signed node.exe in a user folder read the password files.
+const OWN_NODE = lower(path.join(ROOT, 'bin', 'node.exe'));
+// Microsoft-signed programs that run scripts or copy files for whoever starts them: infostealers use these to read
+// the password files and to get around ASR / Controlled Folder Access, so they are never allowed or auto-trusted.
+const SCRIPT_HOSTS = new Set(['powershell.exe', 'powershell_ise.exe', 'pwsh.exe', 'cmd.exe', 'wscript.exe', 'cscript.exe', 'mshta.exe', 'rundll32.exe', 'regsvr32.exe', 'msbuild.exe', 'installutil.exe', 'regasm.exe', 'regsvcs.exe', 'esentutl.exe', 'robocopy.exe', 'xcopy.exe', 'certutil.exe', 'bitsadmin.exe', 'curl.exe', 'tar.exe', 'expand.exe', 'extrac32.exe', 'makecab.exe', 'forfiles.exe', 'wmic.exe', 'msiexec.exe', 'conhost.exe', 'node.exe', 'python.exe', 'pythonw.exe', 'py.exe', 'pyw.exe', 'java.exe', 'javaw.exe', 'wsl.exe', 'bash.exe', 'ftp.exe', 'scriptrunner.exe', 'dllhost.exe', 'hh.exe', 'cmstp.exe', 'odbcconf.exe', 'pcalua.exe', 'msdt.exe', 'vssadmin.exe', 'wbadmin.exe', 'bcdedit.exe']);
 const { PS, psArgs, urgent, arr } = require('./lib/ps');
 
 const EVENTS = path.join(DATA_DIR, 'system-events.jsonl');
@@ -33,17 +39,22 @@ async function onCredentialRead(d) {
   const obj = d.ObjectName || '';
   if (!CRED_FILES.some((r) => r.test(obj))) return;
   const proc = d.ProcessName || '';
+  if (!proc) return; // kernel / System (pid 4) I/O has no image name
   const name = lower(path.basename(proc));
   if (BROWSERS.has(name)) return;
-  if (/\\k guard\\bin\\node\.exe$/i.test(proc)) return; // K Guard's own check-up counts saved passwords
+  if (lower(proc) === OWN_NODE) return; // K Guard's own check-up counts saved passwords
   const pid = parseInt(d.ProcessId, 16) || parseInt(d.ProcessId, 10);
-  if (!pid || recentKills.has(pid)) return;
-  // A program signed by Microsoft running from Windows itself (backup, indexer, Defender) is allowed.
+  if (!pid || pid <= 4) return;
+  // Ids are reused: an id killed more than a minute ago may belong to a new program.
+  const last = recentKills.get(pid); if (last && Date.now() - last < 60000) return;
+  for (const [k, t] of recentKills) if (Date.now() - t > 60000) recentKills.delete(k);
+  // A program signed by Microsoft running from Windows itself (backup, indexer) is allowed, but never a script
+  // host or copy tool: "powershell Copy-Item ...\Login Data" is exactly what stealers do.
   let sig = null; try { sig = await urgent.call('sig', { path: proc }, 8000); } catch { }
-  if (sig && sig.status === 'Valid' && /^c:\\windows\\/i.test(proc) && /^Microsoft/.test(sig.signer || '')) return;
+  if (sig && sig.status === 'Valid' && /^c:\\windows\\/i.test(proc) && /^Microsoft/.test(sig.signer || '') && !SCRIPT_HOSTS.has(name)) return;
   recentKills.set(pid, Date.now());
   let killed = []; try { killed = arr(await urgent.call('kill', { pid, tree: true })); } catch { }
-  const q = /^c:\\(windows|program files)/i.test(proc) ? null : await require('./lib/quarantine').put(proc, 'credential-theft');
+  const q = /^c:\\(windows|program files|programdata\\microsoft\\)/i.test(proc) ? null : await require('./lib/quarantine').put(proc, 'credential-theft');
   log('credential', 'critical', {
     action: 'killed', file: obj, process: proc, pid, killed, quarantined: q && q.id, signature: sig && sig.status, user: d.SubjectUserName,
     reasons: [{ code: 'CREDENTIAL_READ', ar: `برنامج غير المتصفح (${path.basename(proc)}) حاول يقرا ملف الباسوردات أو المفاتيح بتاع المتصفح. ده بالظبط اللي برامج السرقة بتعمله، فـ K Guard قتله فورًا` }]
@@ -55,6 +66,8 @@ function runPs(args, timeout = 120000) {
   return new Promise((resolve) => execFile(PS, args, { windowsHide: true, timeout, maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => resolve({ err, stdout: String(stdout || ''), stderr: String(stderr || '') })));
 }
 let keeping = false;
+let lastReapply = 0;
+const failedRemovals = new Set();
 async function keepProtections(reason) {
   if (keeping) return; keeping = true;
   try {
@@ -69,11 +82,17 @@ async function keepProtections(reason) {
       ...arr(cur.exExt).filter((x) => x && !/^N\/A/.test(x) && !okList('extension').has(lower(x))).map((v) => ({ kind: 'ExclusionExtension', v }))
     ];
     for (const x of newEx) {
-      await runPs(['-NoProfile', '-Command', `Remove-MpPreference -${x.kind} '${String(x.v).replace(/'/g, "''")}'`]);
+      const rm = await runPs(['-NoProfile', '-Command', `Remove-MpPreference -${x.kind} '${String(x.v).replace(/'/g, "''")}'`]);
+      // An exclusion set by Group Policy cannot be removed this way: report it once, not every 5 minutes.
+      if (rm.err) { if (!failedRemovals.has(x.kind + x.v)) { failedRemovals.add(x.kind + x.v); log('protection', 'warn', { action: 'exclusion-remove-failed', kind: x.kind, value: x.v, detail: rm.stderr.slice(0, 300) }); } continue; }
       log('protection', 'critical', { action: 'exclusion-removed', kind: x.kind, value: x.v, reason, reasons: [{ code: 'NEW_EXCLUSION', ar: `حد ضاف استثناء في Defender (${x.v}) من غير موافقة K Guard. برامج السرقة بتعمل كده عشان Defender ما يفحصش فولدرها، فـ K Guard شاله` }] });
     }
     const applied = fs.existsSync(path.join(DATA_DIR, 'profile-applied.txt'));
-    if (applied && (cur.asr < 15 || cur.cfa !== 1 || cur.np !== 1 || !cur.rt)) {
+    // At most once every 30 minutes: with Tamper Protection on, Set-MpPreference cannot turn real-time protection
+    // back on (the change is silently ignored), so an unconditional re-apply would run harden.ps1 and alert the user
+    // on every 5007/5001 event and every periodic check while the user has it switched off in Windows Security.
+    if (applied && (cur.asr < 15 || cur.cfa !== 1 || cur.np !== 1 || !cur.rt) && Date.now() - lastReapply > 30 * 60000) {
+      lastReapply = Date.now();
       const h = await runPs(['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'ps', 'harden.ps1'), '-Mode', 'Apply', ...profileArgs()], 300000);
       log('protection', 'danger', { action: 'reapplied', reason, before: { asr: cur.asr, cfa: cur.cfa, np: cur.np, realtime: cur.rt }, ok: !h.err, reasons: [{ code: 'PROTECTION_WEAKENED', ar: 'حماية Defender اتقفل جزء منها من غير K Guard، فرجّعها تاني. لو إنت اللي قفلتها، استخدم لوحة K Guard عشان التغيير يتم بموافقتك' }] });
     }
@@ -89,17 +108,23 @@ function profileArgs() {
 }
 
 async function autoTrust(id, d) {
-  const file = d.Path || d['Process Name'] || '';
+  // Event fields (Defender provider manifest): 1121 ASR block -> Path = the blocked file, Process Name = the
+  // process that triggered it; 1123 CFA block -> Path = the protected file, Process Name = the program that tried to
+  // change it. The program to allow is Path for ASR and Process Name for CFA.
+  const file = (id === 1123 ? d['Process Name'] : d.Path) || '';
   if (!file || !fs.existsSync(file)) return;
   let sig = null; try { sig = await urgent.call('sig', { path: file }, 8000); } catch { }
   const signer = sig && sig.signer;
   const kind = id === 1121 ? 'asr' : 'cfa';
-  if (sig && sig.status === 'Valid' && TRUSTED_SIGNERS.test(signer || '')) {
+  // Never trust a script host / LOLBin or anything in Windows: an ASR exclusion applies to every rule, so trusting
+  // rundll32 or powershell after one block would switch ASR off for every attack that uses them.
+  const lolbin = SCRIPT_HOSTS.has(lower(path.basename(file))) || /^c:\\windows\\/i.test(file);
+  if (sig && sig.status === 'Valid' && TRUSTED_SIGNERS.test(signer || '') && !lolbin) {
     const ps = kind === 'asr' ? `Add-MpPreference -AttackSurfaceReductionOnlyExclusions '${file.replace(/'/g, "''")}'` : `Add-MpPreference -ControlledFolderAccessAllowedApplications '${file.replace(/'/g, "''")}'`;
     await runPs(['-NoProfile', '-Command', ps]);
-    log('protection', 'info', { action: 'auto-trusted', kind, file, signer, target: d['Target'] || d.Target });
+    log('protection', 'info', { action: 'auto-trusted', kind, file, signer, target: id === 1123 ? d.Path : d['Process Name'] });
   } else {
-    log('protection', 'warn', { action: kind + '-blocked', file, signer, signature: sig && sig.status, rule: d.ID, target: d.Target, reasons: [{ code: kind === 'asr' ? 'ASR_BLOCK' : 'CFA_BLOCK', ar: kind === 'asr' ? `Defender منع ${path.basename(file)} بقاعدة حماية متقدمة` : `Defender منع ${path.basename(file)} من تعديل ملفات في فولدر محمي` }] });
+    log('protection', 'warn', { action: kind + '-blocked', file, signer, signature: sig && sig.status, rule: d.ID, target: id === 1123 ? d.Path : d['Process Name'], reasons: [{ code: kind === 'asr' ? 'ASR_BLOCK' : 'CFA_BLOCK', ar: kind === 'asr' ? `Defender منع ${path.basename(file)} بقاعدة حماية متقدمة` : `Defender منع ${path.basename(file)} من تعديل ملفات في فولدر محمي` }] });
   }
 }
 
@@ -148,6 +173,10 @@ function startEvents() {
 }
 
 function main() {
+  // A crash would leave the machine without the service until the next boot (Task Scheduler's RestartOnFailure is
+  // not a reliable restart for a process that exits by itself), so log and keep running.
+  process.on('uncaughtException', (e) => log('engine', 'error', { message: 'uncaught: ' + (e && e.stack) }));
+  process.on('unhandledRejection', (e) => log('engine', 'error', { message: 'unhandled: ' + (e && e.stack) }));
   fs.mkdirSync(DATA_DIR, { recursive: true });
   log('engine', 'info', { message: 'K Guard system service started', version: require('./lib/core').VERSION });
   startEvents();

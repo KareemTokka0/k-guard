@@ -46,7 +46,7 @@ $asrExclusions = @(
   (Join-Path $LocalAppData 'Programs\K Downloader\'),
   (Join-Path $LocalAppData 'K Downloader\'),
   (Join-Path $LocalAppData 'Claude-Data\')
-) | Where-Object { $_ -and (Test-Path (Split-Path $_ -Parent)) }
+) | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Container) }  # the folder itself must exist (Split-Path of 'x\' returns the grandparent)
 # Apps allowed to write into protected folders (signed, well-known ones are allowed by Windows automatically).
 $cfaApps = @(
   (Join-Path $LocalAppData 'Programs\K Downloader\K Downloader.exe')
@@ -103,7 +103,10 @@ if ($Mode -eq 'Status') { Get-State | ConvertTo-Json -Depth 5; exit 0 }
 if ($Mode -eq 'Apply') {
   $backup = Join-Path $KG ("backup\settings-{0}.json" -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
   Get-State | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $backup -Encoding UTF8
-  Copy-Item $backup (Join-Path $KG 'backup\settings-latest.json') -Force
+  # settings-latest.json is the pre-K Guard baseline used by Restore and by the system service's exclusion check.
+  # Re-applying (re-install, or the system service putting weakened protections back) must not overwrite it.
+  $baseline = Join-Path $KG 'backup\settings-latest.json'
+  if (-not (Test-Path -LiteralPath $baseline)) { Copy-Item $backup $baseline -Force }
   Step 'backup' 'ok' $backup
 
   foreach ($k in $prefs.Keys) {
@@ -122,12 +125,12 @@ if ($Mode -eq 'Apply') {
   try { Set-NetFirewallProfile -Profile Domain, Private, Public -Enabled True; Step 'firewall' 'ok' 'all profiles on' } catch { Step 'firewall' 'failed' $_.Exception.Message }
 
   # Credential-file auditing for the system service.
-  try { auditpol /set /subcategory:"{0CCE921D-69AE-11D9-BED3-505054503030}" /success:enable | Out-Null; Step 'audit-filesystem' 'ok' 'success auditing on' } catch { Step 'audit-filesystem' 'failed' $_.Exception.Message }
+  try { auditpol /set /subcategory:"{0CCE921D-69AE-11D9-BED3-505054503030}" /success:enable | Out-Null; if ($LASTEXITCODE -ne 0) { throw "auditpol exit $LASTEXITCODE" }; Step 'audit-filesystem' 'ok' 'success auditing on' } catch { Step 'audit-filesystem' 'failed' $_.Exception.Message }
   foreach ($f in (Get-CredentialFiles)) {
     if (-not (Test-Path -LiteralPath $f)) { continue }
     try {
       $acl = Get-Acl -LiteralPath $f -Audit
-      $rule = New-Object Security.AccessControl.FileSystemAuditRule('Everyone', 'ReadData', 'None', 'None', 'Success')
+      $rule = New-Object Security.AccessControl.FileSystemAuditRule((New-Object Security.Principal.SecurityIdentifier('S-1-1-0')), 'ReadData', 'None', 'None', 'Success')
       $acl.AddAuditRule($rule); Set-Acl -LiteralPath $f -AclObject $acl
       Step 'audit-file' 'ok' $f
     } catch { Step 'audit-file' 'failed' "$f $($_.Exception.Message)" }
