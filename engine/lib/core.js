@@ -54,7 +54,23 @@ const badWatch = !Array.isArray(settings.watchDownloads) || !settings.watchDownl
 if (badWatch) settings.watchDownloads = DEFAULT_SETTINGS.watchDownloads;
 settings.watchDownloads = settings.watchDownloads.filter((d) => d && fs.existsSync(d));
 if (!['strict', 'audit'].includes(settings.mode)) settings.mode = 'strict';
-function saveSettings(patch) { Object.assign(settings, patch); writeJson(SETTINGS, settings); }
+// The installed K Guard takes its protection mode from %ProgramData%K Guardpolicy.json, which only an
+// administrator can write (Users have read access). settings.json is the user's own file, so malware running as the
+// user could switch it to "audit" and walk past every guard; the copy there is ignored once K Guard is installed.
+const POLICY = process.env.KG_POLICY || path.join(process.env.ProgramData || 'C:\ProgramData', 'K Guard', 'policy.json');
+const INSTALLED = /^[a-z]:\program files\k guard$/i.test(ROOT) || !!process.env.KG_POLICY;
+let policyCache = { at: 0, mode: 'strict' };
+function policyMode() {
+  if (Date.now() - policyCache.at < 5000) return policyCache.mode;
+  const p = readJson(POLICY, {});
+  policyCache = { at: Date.now(), mode: p && p.mode === 'audit' ? 'audit' : 'strict' };
+  return policyCache.mode;
+}
+const userMode = settings.mode;
+if (INSTALLED) {
+  Object.defineProperty(settings, 'mode', { get: policyMode, set() { }, enumerable: false });
+}
+function saveSettings(patch) { const p = { ...patch }; if (INSTALLED) delete p.mode; Object.assign(settings, p); writeJson(SETTINGS, { ...settings, ...(INSTALLED ? {} : { mode: settings.mode }) }); }
 
 const state = Object.assign({ trusted: [], persistenceBaseline: null, alerts: 0 }, readJson(STATE, {}));
 function saveState() { writeJson(STATE, state); }
@@ -107,7 +123,7 @@ function sampleEntropy(file, size) {
   } finally { fs.closeSync(fd); }
 }
 
-module.exports = {
+module.exports = { POLICY, INSTALLED, policyMode, userMode: () => userMode,
   VERSION, ROOT, ENGINE, DATA_DIR, QUARANTINE, EVENTS, threats, bus, settings, saveSettings, state, saveState,
   record, recentEvents, readJson, writeJson, lower, regexList, sha256File, entropyOf, sampleEntropy
 };

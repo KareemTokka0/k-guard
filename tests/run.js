@@ -65,6 +65,14 @@ const liveAgent = () => {
   const { analyzeArchive } = require('../engine/lib/archive');
   const { urgent, slow } = require('../engine/lib/ps');
   await t('archive verdicts on fixtures', async () => {
+    // The signature check extracts a copy of whoami.exe / MSBuild.exe; with K Guard installed, ASR blocks that copy
+    // and Windows shows the user a "threat blocked" notification every run. Skip it next to the installed agent.
+    if (liveAgent() && process.env.KG_LIVE_TESTS !== '1') {
+      const g = async (f) => (await analyzeArchive(f, { checkSignatures: false })).verdict;
+      const got = { lure: await g(fx.lureZip), invoice: await g(fx.dblZip), photos: await g(fx.photoZip) };
+      assert(got.lure === 'critical' && got.invoice === 'danger' && got.photos === 'clean', JSON.stringify(got));
+      return JSON.stringify(got) + ' (signature checks skipped: the installed K Guard is running)';
+    }
     const full = async (f) => analyzeArchive(f, { checkSignatures: true, worker: urgent });
     const v = async (f) => (await full(f)).verdict;
     const cleanR = await full(fx.cleanZip);
@@ -183,6 +191,41 @@ const liveAgent = () => {
     assert(dead, 'writer not killed');
     return 'writer killed, signed runtime not quarantined';
   });
+
+  await t('Windows\' own svchost hitting the LSASS rule is logged as noise, not a block', async () => {
+    const sys = require('../engine/system');
+    const file = path.join(process.env.KG_DATA, 'system-events.jsonl');
+    sys.onDefender(1121, { Path: 'C:\\Windows\\System32\\svchost.exe', ID: '9E6C4E1F-7D60-472F-BA1A-A39EF669E4B2', 'Process Name': 'C:\\Windows\\System32\\lsass.exe' });
+    let line = null;
+    for (let i = 0; i < 40 && !line; i++) { await sleep(250); try { line = fs.readFileSync(file, 'utf8').split('\n').reverse().find((l) => l.includes('svchost.exe')); } catch { } }
+    assert(line, 'nothing logged');
+    const ev = JSON.parse(line);
+    assert(ev.action === 'asr-noise' && ev.severity === 'info', `${ev.action} ${ev.severity}`);
+  });
+
+  // ---------- protection mode lives in an admin-only file ----------
+  await t('installed mode comes from policy.json, never from the user\'s settings.json', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kg-policy-'));
+    fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ mode: 'audit' }));
+    const probe = "const c=require(process.argv[1]);const a=c.settings.mode;c.saveSettings({mode:'audit'});console.log(JSON.stringify([a,c.settings.mode,require('fs').readFileSync(require('path').join(process.env.KG_DATA,'settings.json'),'utf8').includes('mode')]))";
+    const run = (policy) => JSON.parse(require('child_process').execFileSync(process.execPath, ['-e', probe, path.join(ROOT, 'engine', 'lib', 'core.js')], { env: { ...process.env, KG_DATA: dir, KG_POLICY: policy }, encoding: 'utf8' }));
+    const none = run(path.join(dir, 'missing-policy.json'));
+    assert(none[0] === 'strict' && none[1] === 'strict' && !none[2], 'user file switched the mode: ' + JSON.stringify(none));
+    fs.writeFileSync(path.join(dir, 'policy.json'), '\uFEFF{"mode":"audit"}');
+    const audit = run(path.join(dir, 'policy.json'));
+    assert(audit[0] === 'audit', 'policy not read: ' + JSON.stringify(audit));
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  // ---------- phase-2 modules (their own suites; the LAN suite does one live scan, so only with KG_LIVE_TESTS) ----------
+  for (const suite of ['vault-test.js', 'netguard-test.js'].concat(process.env.KG_LIVE_TESTS ? ['lanscan-test.js'] : [])) {
+    await t('suite ' + suite, () => {
+      const r = require('child_process').spawnSync(process.execPath, [path.join(__dirname, suite)], { encoding: 'utf8', timeout: 300000 });
+      const last = String(r.stdout || '').trim().split('\n').pop();
+      assert(r.status === 0, last || r.error);
+      return last;
+    });
+  }
 
   // ---------- cracked games and programs ----------
   const cracked = require('../engine/lib/cracked');

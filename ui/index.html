@@ -13,6 +13,8 @@
   <nav>
     <button class="tab active" data-tab="home">الرئيسية</button>
     <button class="tab" data-tab="events">السجل</button>
+    <button class="tab" data-tab="vault">الباسوردات</button>
+    <button class="tab" data-tab="network">الشبكة</button>
     <button class="tab" data-tab="quarantine">العزل</button>
     <button class="tab" data-tab="settings">الإعدادات</button>
   </nav>
@@ -49,6 +51,81 @@
     <div id="allEvents" class="feed"></div>
   </section>
 
+  <section id="vault" class="page">
+    <h2>K Vault: خزنة الباسوردات</h2>
+    <p class="muted">الباسوردات بتتحفظ متشفّرة (AES-256) في ملف واحد على الجهاز ده بس، وبتتفتح بباسورد رئيسي واحد. K Guard عمره ما بيحفظ الباسورد الرئيسي ولا بيبعته لأي مكان.</p>
+
+    <div id="vCreate" class="card" hidden>
+      <h3>اعمل الخزنة</h3>
+      <p>اختار باسورد رئيسي طويل (12 حرف على الأقل، والأحسن جملة زي <span class="mono">قهوة الصبح مع البحر 2026</span>). <b>لو نسيته مفيش أي طريقة ترجّع الباسوردات</b>، فاكتبه في ورقة واحفظها في مكان آمن.</p>
+      <form id="vCreateForm" class="vform">
+        <input type="password" id="vNew1" placeholder="الباسورد الرئيسي" autocomplete="new-password" required>
+        <input type="password" id="vNew2" placeholder="اكتبه تاني" autocomplete="new-password" required>
+        <button class="primary">اعمل الخزنة</button>
+      </form>
+    </div>
+
+    <div id="vLocked" class="card" hidden>
+      <h3>الخزنة مقفولة</h3>
+      <form id="vUnlockForm" class="vform">
+        <input type="password" id="vMaster" placeholder="الباسورد الرئيسي" autocomplete="current-password" required>
+        <button class="primary">افتح</button>
+      </form>
+      <p class="hint" id="vWait"></p>
+    </div>
+
+    <div id="vOpen" hidden>
+      <div class="vbar">
+        <button id="vAddBtn" class="primary">+ باسورد جديد</button>
+        <button id="vCheckBtn">افحص لو اتسرّبت</button>
+        <label class="filebtn"><input type="file" id="vCsv" accept=".csv,text/csv" hidden><span>استورد من كروم (CSV)</span></label>
+        <button id="vLockBtn">اقفل الخزنة</button>
+        <input type="search" id="vSearch" placeholder="دوّر...">
+      </div>
+      <div id="vSummary" class="vsum"></div>
+      <div id="vForm" class="card" hidden>
+        <h3 id="vFormTitle">باسورد جديد</h3>
+        <form id="vEntryForm" class="vgrid">
+          <input id="fSite" placeholder="اسم الموقع (مثلًا فيسبوك)">
+          <input id="fUrl" placeholder="الرابط https://..." dir="ltr">
+          <input id="fUser" placeholder="اسم المستخدم أو الإيميل" dir="ltr" autocomplete="off">
+          <div class="pwrow"><input id="fPass" placeholder="الباسورد" dir="ltr" autocomplete="off" required><button type="button" id="fGen" class="small">اعمل واحد قوي</button></div>
+          <textarea id="fNotes" placeholder="ملاحظات (اختياري)" rows="2"></textarea>
+          <div><button class="primary">احفظ</button> <button type="button" id="fCancel">إلغاء</button></div>
+        </form>
+      </div>
+      <div id="vList" class="cards"></div>
+    </div>
+
+    <div class="card">
+      <h3>اقفل حفظ الباسوردات في كروم وإيدج</h3>
+      <p class="muted">برامج السرقة بتسحب الباسوردات المحفوظة في المتصفح في ثواني. بعد ما تنقلهم للخزنة: K Guard يقفل خاصية الحفظ في كروم وإيدج (مش محتاج موافقة مدير)، وإنت تمسح الباسوردات القديمة من المتصفح بنفسك.</p>
+      <ol class="steps">
+        <li>كروم: افتح <span class="mono">chrome://password-manager/settings</span> ثم <b>Export passwords</b>، واحفظ الملف.</li>
+        <li>هنا: <b>استورد من كروم (CSV)</b> واختار الملف. بعدها <b>امسح ملف الـ CSV</b> فورًا (فيه كل الباسوردات مكشوفة).</li>
+        <li>كروم: من نفس الصفحة <b>Delete all Google Password Manager data</b>.</li>
+        <li>دوس الزرار ده، واقفل كروم وافتحه تاني.</li>
+      </ol>
+      <button id="lockBrowsersBtn">اقفل الحفظ في كروم وإيدج</button>
+    </div>
+  </section>
+
+  <section id="network" class="page">
+    <h2>الجدار الناري الذكي</h2>
+    <p class="muted">K Guard بيبص على كل برنامج بيكلم النت. لو برنامج (مش المتصفح ومش البرنامج الرسمي) حاول يبعت بيانات لبوت تليجرام أو webhook ديسكورد أو موقع رفع ملفات مجهول، بيتقتل ويتقفل عليه النت فورًا. ده بالظبط اللي برامج سرقة الباسوردات بتعمله.</p>
+    <div id="netStats" class="layers"></div>
+    <h3>برامج K Guard قفل عليها النت</h3>
+    <div id="netBlocked" class="cards"></div>
+    <details class="card"><summary><b>برامج استخدمت النت</b> <span class="muted" id="netSeenCount"></span></summary><div id="netSeen" class="feed"></div></details>
+
+    <h2>فحص الشبكة</h2>
+    <p class="muted">بيشوف الواي فاي متأمّن ولا لأ، والراوتر، والأجهزة اللي على شبكتك، والبورتات اللي جهازك فاتحها. فحص هادي: مش بيدخل على الراوتر ولا بيجرّب باسوردات.</p>
+    <button id="lanBtn" class="primary">افحص الشبكة</button>
+    <div id="lanInfo"></div>
+    <div id="lanFindings" class="cards"></div>
+    <div id="lanDevices"></div>
+  </section>
+
   <section id="quarantine" class="page">
     <h2>الملفات المعزولة</h2>
     <p class="muted">الملفات دي اتنقلت لمكان آمن ومش هتقدر تشتغل. الإرجاع محتاج موافقة مدير الجهاز.</p>
@@ -77,5 +154,6 @@
 </main>
 <div id="toast" class="toast" hidden></div>
 <script src="app.js"></script>
+<script src="vault.js"></script>
 </body>
 </html>
