@@ -90,6 +90,12 @@ function extensions(profileDir) {
   return out;
 }
 
+// Places cracked games usually end up: unpack folders, game folders, and repack install locations.
+function defaultCrackRoots() {
+  const c = ['D:\\temp', 'D:\\Games', 'C:\\Games', 'E:\\Games', 'D:\\P R O\\N E W', 'C:\\Program Files (x86)', 'C:\\Program Files'];
+  return c.filter((p) => fs.existsSync(p));
+}
+
 async function run(opts = {}) {
   const findings = [];
   const add = (f) => findings.push(f);
@@ -153,6 +159,12 @@ async function run(opts = {}) {
       }
     }
     if (hits.length) add({ id: 'cracked', severity: 'danger', title: `${hits.length} ملف مضغوط شكله برامج مكركة أو ملغمة`, detail: hits.slice(0, 8).map((h) => '• ' + path.basename(h.file)).join('\n'), files: hits, fix: { by: 'kguard', action: 'quarantine-files', ar: 'K Guard يعزلهم' } });
+
+    // Cracked games and programs already unpacked or installed.
+    const { findCracked } = require('./cracked');
+    const roots = [...new Set([...folders, ...defaultCrackRoots()])];
+    const games = findCracked(roots);
+    if (games.length) add({ id: 'cracked-installed', severity: 'danger', title: `${games.length} لعبة أو برنامج مكرك على الجهاز`, detail: games.slice(0, 10).map((g) => `• ${g.folder}`).join('\n') + '\n\nالنسخ المكركة الملغمة بتشتغل عادي وهي بتسرق في الخلفية. الأمان إنك تمسحها، ولو محتاج حاجة منها اشتريها أو نزّل النسخة المجانية الرسمية.', folders: games, fix: { by: 'user', ar: 'امسح الفولدرات دي (K Guard هيسألك قبل ما أي برنامج منها يشتغل)' } });
   }
 
   const order = { critical: 0, danger: 1, warn: 2, info: 3 };

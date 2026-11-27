@@ -139,6 +139,37 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { retu
     } finally { await sleep(300); fs.rmSync(zt, { recursive: true, force: true }); fs.rmSync(stage, { recursive: true, force: true }); }
   });
 
+  // ---------- cracked games and programs ----------
+  const cracked = require('../engine/lib/cracked');
+  await t('crack names: real releases match, ordinary names do not', () => {
+    const yes = ['Crack.1.1-ViTALiTY', 'Game-CODEX', '[FitGirl Repack]', 'FitGirl Repack', 'Game.v1.2-PLAZA', 'Hollow Knight-P2P', 'Step 1 - Disable Defender.exe', 'Worms.3D[www.wifi4games.com].exe', 'DefenderControl.exe', 'KMSpico.exe'];
+    const no = ['Rune', 'Fairlight Audio Accelerator', 'Fairlight Studio Utility', 'P2P', 'Prophet Studio', 'Last Z', 'DaVinci Resolve', 'Windows Security Health', 'Codex', 'Codex Editor', 'Adobe Premiere Pro 2026', 'K Downloader'];
+    const badYes = yes.filter((n) => !cracked.nameSignal(n));
+    const badNo = no.filter((n) => cracked.nameSignal(n));
+    assert(!badYes.length && !badNo.length, `missed: ${badYes.join(', ')} | false: ${badNo.join(', ')}`);
+  });
+  await t('cracked game folder is found and reported at its own folder', () => {
+    const root = path.join(os.tmpdir(), 'kguard-games-' + process.pid);
+    const game = path.join(root, 'Some Game');
+    const deep = path.join(game, 'Some Game_Data', 'Plugins', 'x86_64');
+    const legit = path.join(root, 'Legit Game');
+    fs.mkdirSync(deep, { recursive: true }); fs.mkdirSync(legit, { recursive: true });
+    fs.writeFileSync(path.join(game, 'Some Game.exe'), 'x'); fs.writeFileSync(path.join(deep, 'flt.ini'), 'x');
+    fs.writeFileSync(path.join(legit, 'Legit Game.exe'), 'x'); fs.writeFileSync(path.join(legit, 'readme.txt'), 'x');
+    try {
+      const r = cracked.findCracked([root]);
+      assert(r.length === 1 && r[0].folder === game, JSON.stringify(r.map((x) => x.folder)));
+      const ps = cracked.programSignals(path.join(deep, '..', '..', '..', 'Some Game.exe'));
+      return 'process-time check: ' + (ps.length ? ps[0].code : 'none (marker is 3 levels down)');
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
+  await t('Windows Sandbox config: no network, read-only folder, escaped paths', () => {
+    const sb = require('../engine/lib/sandbox');
+    const x = sb.configFor(path.join(os.tmpdir(), 'Temp1_a&b.zip', 'Setup <1>.exe'));
+    assert(/<Networking>Disable<\/Networking>/.test(x) && /<ReadOnly>true<\/ReadOnly>/.test(x), 'settings');
+    assert(x.includes('a&amp;b.zip') && x.includes('Setup &lt;1&gt;.exe') && !/a&b/.test(x), 'escaping');
+  });
+
   // ---------- check-up helpers ----------
   const scan = require('../engine/lib/scan');
   await t('version comparison', () => {
