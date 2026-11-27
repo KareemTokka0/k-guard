@@ -107,7 +107,11 @@ Register-KgTask 'System' @"
 <?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo><Description>K Guard system service: credential guard, protection keeper, watchdog.</Description><Author>K Guard</Author></RegistrationInfo>
-  <Triggers><BootTrigger><Enabled>true</Enabled></BootTrigger></Triggers>
+  <Triggers>
+    <BootTrigger><Enabled>true</Enabled></BootTrigger>
+    <!-- Every 5 minutes: if the service ever stopped, this starts it again (IgnoreNew keeps a single copy). -->
+    <TimeTrigger><StartBoundary>2026-01-01T00:00:00</StartBoundary><Enabled>true</Enabled><Repetition><Interval>PT5M</Interval><StopAtDurationEnd>false</StopAtDurationEnd></Repetition></TimeTrigger>
+  </Triggers>
   <Principals><Principal id="Author"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
   <Settings>$common
     <Priority>4</Priority>
@@ -122,7 +126,7 @@ Register-KgTask 'Agent' @"
 <Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo><Description>K Guard agent: process, download, start-up and file guards, alerts and dashboard.</Description><Author>K Guard</Author></RegistrationInfo>
   <Triggers>
-    <LogonTrigger><Enabled>true</Enabled></LogonTrigger>
+    <LogonTrigger><Enabled>true</Enabled><Repetition><Interval>PT5M</Interval><StopAtDurationEnd>false</StopAtDurationEnd></Repetition></LogonTrigger>
   </Triggers>
   <Principals><Principal id="Author"><GroupId>S-1-5-32-545</GroupId><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
   <Settings>$common
@@ -169,16 +173,18 @@ $st.auditFileSystem = ((auditpol /get /subcategory:"{0CCE921D-69AE-11D9-BED3-505
 
 # Credential guard: a harmless non-browser program opens Chrome's password file for reading. The system service
 # must end it within seconds.
-$login = Join-Path $LocalAppData 'Google\Chrome\User Data\Default\Login Data'
-if (Test-Path -LiteralPath $login) {
+$profileDir = Join-Path $LocalAppData 'Google\Chrome\User Data\Default'
+$targets = @('Login Data', 'Web Data') | ForEach-Object { Join-Path $profileDir $_ } | Where-Object { Test-Path -LiteralPath $_ }
+if ($targets) {
   $tdir = Join-Path $env:TEMP 'KGuardSelfTest'; New-Item -ItemType Directory -Force $tdir | Out-Null
   $tnode = Join-Path $tdir 'kg-selftest.exe'; Copy-Item $node $tnode -Force
-  $js = "const fs=require('fs');try{const fd=fs.openSync(process.argv[1],'r');const b=Buffer.alloc(16);fs.readSync(fd,b,0,16,0);}catch(e){};setTimeout(()=>{},20000)"
-  $tp = Start-Process -FilePath $tnode -ArgumentList '-e', "`"$js`"", "`"$login`"" -PassThru -WindowStyle Hidden
-  $killed = $false
-  for ($i = 0; $i -lt 30; $i++) { Start-Sleep -Milliseconds 500; if ($tp.HasExited) { $killed = $true; break } }
-  if (-not $tp.HasExited) { Stop-Process -Id $tp.Id -Force -ErrorAction SilentlyContinue }
-  $st.credentialGuard = if ($killed) { 'killed the test program' } else { 'did NOT stop the test program' }
+  # Opens the first file it can and reads 16 bytes, then waits. Exit code 3 = every file was locked (no read happened).
+  $js = "const fs=require('fs');let ok=false;for(const f of process.argv.slice(1)){try{const fd=fs.openSync(f,'r');fs.readSync(fd,Buffer.alloc(16),0,16,0);ok=true;break}catch(e){}}if(!ok)process.exit(3);setTimeout(()=>{},20000)"
+  $tp = Start-Process -FilePath $tnode -ArgumentList (@('-e', "`"$js`"") + @($targets | ForEach-Object { "`"$_`"" })) -PassThru -WindowStyle Hidden
+  for ($i = 0; $i -lt 30; $i++) { Start-Sleep -Milliseconds 500; if ($tp.HasExited) { break } }
+  if (-not $tp.HasExited) { Stop-Process -Id $tp.Id -Force -ErrorAction SilentlyContinue; $st.credentialGuard = 'did NOT stop the test program' }
+  elseif ($tp.ExitCode -eq 3) { $st.credentialGuard = 'skipped (the browser had the files locked)' }
+  else { $st.credentialGuard = 'killed the test program' }
   Start-Sleep -Milliseconds 500
   Remove-Item $tdir -Recurse -Force -ErrorAction SilentlyContinue
 } else { $st.credentialGuard = 'skipped (no Chrome profile)' }
