@@ -1,0 +1,172 @@
+'use strict';
+// K Guard unit and integration tests (no admin needed). bin\node.exe tests\run.js
+const path = require('path');
+const os = require('os');
+const fs = require('fs');
+const http = require('http');
+const { spawn } = require('child_process');
+process.env.KG_DATA = path.join(os.tmpdir(), 'kguard-unit-' + process.pid);
+process.env.KG_PORT = '17668';
+process.env.KG_TEST_ANSWER = 'block';
+
+const ROOT = path.resolve(__dirname, '..');
+const results = [];
+const t = async (name, fn) => {
+  try { const r = await fn(); results.push([name, true]); console.log('PASS ', name, r ? '— ' + r : ''); }
+  catch (e) { results.push([name, false]); console.log('FAIL ', name, '—', e && e.message); }
+};
+const assert = (c, m) => { if (!c) throw new Error(m || 'assertion failed'); };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+
+(async () => {
+  // ---------- files ----------
+  await t('every .ps1 has a UTF-8 BOM and parses', async () => {
+    const dir = path.join(ROOT, 'engine', 'ps');
+    const files = fs.readdirSync(dir).filter((f) => f.endsWith('.ps1'));
+    for (const f of files) {
+      const b = fs.readFileSync(path.join(dir, f));
+      assert(b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf, f + ' has no BOM');
+    }
+    const ps = spawn('powershell.exe', ['-NoProfile', '-Command', files.map((f) => `$e=$null;[void][System.Management.Automation.Language.Parser]::ParseFile('${path.join(dir, f).replace(/'/g, "''")}',[ref]$null,[ref]$e);if($e){'ERR ${f} '+$e[0].Message}`).join(';')]);
+    let out = ''; ps.stdout.on('data', (d) => { out += d; });
+    await new Promise((r) => ps.on('exit', r));
+    assert(!/ERR/.test(out), out.trim());
+    return files.length + ' scripts';
+  });
+  await t('threat list is valid and its patterns compile', async () => {
+    const th = require('../engine/lib/core').threats;
+    for (const k of ['riskySitePatterns', 'riskyFileNamePatterns', 'archiveTempPathPatterns', 'browserSecretFiles', 'crackMarkers']) for (const p of th[k]) new RegExp(p, 'i');
+    for (const v of th.fakeVendorProducts) { new RegExp(v.pattern, 'i'); new RegExp(v.hardware, 'i'); }
+    return th.riskyDownloadSites.length + ' sites';
+  });
+
+  // ---------- reputation ----------
+  const rep = require('../engine/lib/reputation');
+  await t('download-site reputation', () => {
+    assert(rep.siteRisk('wifi4games.com').kind === 'known');
+    assert(rep.siteRisk('dl.wifi4games.com').kind === 'known');
+    assert(rep.siteRisk('new-file-4471.website').kind === 'pattern');
+    assert(rep.siteRisk('jenytoget7.it.com').kind === 'pattern');
+    assert(rep.siteRisk('github.com') === null);
+    assert(rep.siteRisk('learn.microsoft.com') === null);
+    assert(rep.sourceRisk({ hasMotw: true, hostUrl: 'https://new-file-1.website/Archive.zip', referrer: 'https://wifi4games.com/x' }).code === 'RISKY_SOURCE');
+  });
+
+  // ---------- archives ----------
+  const fx = require('./fixtures').build();
+  const { analyzeArchive } = require('../engine/lib/archive');
+  const { urgent, slow } = require('../engine/lib/ps');
+  await t('archive verdicts on fixtures', async () => {
+    const v = async (f) => (await analyzeArchive(f, { checkSignatures: true, worker: urgent })).verdict;
+    const got = { lure: await v(fx.lureZip), tampered: await v(fx.tamZip), invoice: await v(fx.dblZip), clean: await v(fx.cleanZip), photos: await v(fx.photoZip) };
+    assert(got.lure === 'critical' && got.tampered === 'critical' && got.invoice === 'danger' && got.clean === 'clean' && got.photos === 'clean', JSON.stringify(got));
+    return JSON.stringify(got);
+  });
+  await t('ZIP64 and empty archives do not crash', async () => {
+    const empty = path.join(os.tmpdir(), 'kguard-empty.zip');
+    fs.writeFileSync(empty, Buffer.from('504b0506000000000000000000000000000000000000', 'hex'));
+    const r = await analyzeArchive(empty, {}); fs.rmSync(empty);
+    assert(r.verdict === 'clean', r.verdict);
+    const junk = path.join(os.tmpdir(), 'kguard-junk.zip');
+    fs.writeFileSync(junk, Buffer.alloc(1000, 1));
+    const r2 = await analyzeArchive(junk, {}); fs.rmSync(junk);
+    assert(r2.signals.some((s) => s.code === 'UNREADABLE'));
+  });
+
+  // ---------- persistence ----------
+  const persist = require('../engine/lib/persist');
+  await t('persistence: target parsing', () => {
+    const a = persist.targetOf('wscript.exe "C:\\Users\\x\\AppData\\Roaming\\a\\svc.vbe"');
+    assert(a.script && /svc\.vbe$/.test(a.file), JSON.stringify(a));
+    const b = persist.targetOf('"C:\\Program Files\\App\\app.exe" --hidden');
+    assert(!b.script && b.file === 'C:\\Program Files\\App\\app.exe', JSON.stringify(b));
+    const c = persist.targetOf('C:\\Windows\\system32\\cmd.exe /c start x');
+    assert(c.file.toLowerCase() === 'c:\\windows\\system32\\cmd.exe', JSON.stringify(c));
+  });
+  await t('persistence: the incident\'s Run key is critical, a signed program is info', async () => {
+    const bad = await persist.classify({ kind: 'run', name: 'Windows Updates Service', command: `wscript.exe "${process.env.APPDATA}\\x\\svc.vbe"` });
+    assert(bad.severity === 'critical', bad.severity);
+    const ok = await persist.classify({ kind: 'run', name: 'Node', command: `"${path.join(ROOT, 'bin', 'node.exe')}" -v` });
+    assert(ok.severity === 'info', ok.severity + ' ' + ok.reasons);
+  });
+  await t('persistence: fake vendor app is flagged, a normal app is not', async () => {
+    const bad = await persist.classifyApp({ name: 'Wacom Digital Ink Runtime', location: process.env.LOCALAPPDATA + '\\Wacom Digital Ink Runtime' });
+    assert(bad.severity === 'critical', bad.severity);
+    const ok = await persist.classifyApp({ name: '7-Zip 25.01 (x64)', location: 'C:\\Program Files\\7-Zip\\' });
+    assert(ok.severity === 'info', ok.severity);
+  });
+
+  // ---------- process rules ----------
+  const pg = require('../engine/lib/procguard');
+  const L = process.env.LOCALAPPDATA, R = process.env.APPDATA, T = process.env.TEMP;
+  const A = (o) => pg.assess({ pid: 99990, ppid: 99991, ...o }).action;
+  await t('process rules', () => {
+    assert(A({ name: 'Setup.exe', path: `${T}\\Temp1_game.zip\\Setup.exe` }) === 'ask', 'archive temp');
+    assert(A({ name: 'Setup.exe', path: `${T}\\Rar$EXa1234.5678\\Setup.exe` }) === 'ask', 'winrar temp');
+    assert(A({ name: 'Setup.exe', path: `${T}\\7zO12AB34CD\\Setup.exe` }) === 'ask', '7z temp');
+    assert(A({ name: 'MSBuild.exe', path: `${L}\\Realtek Utility\\MSBuild.exe` }) === 'kill', 'relocated msbuild');
+    assert(A({ name: 'MSBuild.exe', path: 'C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\MSBuild.exe' }) === null, 'real msbuild');
+    assert(A({ name: 'conhost.exe', path: 'C:\\Windows\\System32\\conhost.exe', cmdline: 'conhost.exe --headless cmd /c x.bat' }) === 'kill', 'headless');
+    assert(A({ name: 'conhost.exe', path: 'C:\\Windows\\System32\\conhost.exe', cmdline: '\\??\\C:\\Windows\\system32\\conhost.exe 0xffffffff -ForceV1' }) === null, 'normal conhost');
+    assert(A({ name: 'wscript.exe', path: 'C:\\Windows\\System32\\wscript.exe', cmdline: `wscript.exe "${R}\\x\\svc.vbe"` }) === 'kill', 'vbe from appdata');
+    assert(A({ name: 'wscript.exe', path: 'C:\\Windows\\System32\\wscript.exe', cmdline: 'wscript.exe "D:\\work\\tool.vbs"' }) === null, 'vbs elsewhere');
+    assert(A({ name: 'notepad.exe', path: 'C:\\Windows\\System32\\notepad.exe' }) === null, 'notepad');
+    assert(A({ name: 'chrome.exe', path: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', cmdline: 'chrome.exe --type=renderer' }) === null, 'chrome');
+  });
+
+  // The race: the child's event arrives before its parent's. The whole chain must still die.
+  await t('chain kill when the child is seen before its parent', async () => {
+    const zt = path.join(T, 'Temp1_KGUnitRace.zip');
+    const stage = path.join(L, 'KGUnit Race');
+    fs.mkdirSync(zt, { recursive: true }); fs.mkdirSync(stage, { recursive: true });
+    const fxm = require('./fixtures');
+    try {
+      const setup = path.join(zt, 'Setup.exe'), msb = path.join(stage, 'msbuild.exe');
+      fxm.unsignedExe(setup); fxm.unsignedExe(msb);
+      const parent = spawn(setup, ['run', msb, '30000', '30000'], { stdio: 'ignore' });
+      await sleep(1500);
+      const kids = require('../engine/lib/ps').arr(await urgent.call('tree', { pid: parent.pid }));
+      const childPid = kids.find((k) => k !== parent.pid);
+      assert(childPid, 'child did not start');
+      const info = await urgent.call('proc', { pid: childPid });
+      await pg.onProcess({ type: 'proc', ...info });
+      await sleep(800);
+      const both = [alive(parent.pid), alive(childPid)];
+      try { parent.kill(); process.kill(childPid); } catch { }
+      assert(!both[0] && !both[1], 'alive: parent ' + both[0] + ', child ' + both[1]);
+      return 'parent and child killed';
+    } finally { await sleep(300); fs.rmSync(zt, { recursive: true, force: true }); fs.rmSync(stage, { recursive: true, force: true }); }
+  });
+
+  // ---------- check-up helpers ----------
+  const scan = require('../engine/lib/scan');
+  await t('version comparison', () => {
+    assert(scan.versionLess('7.1.0', '7.13') && !scan.versionLess('7.13.0', '7.13') && scan.versionLess('24.08', '24.09') && !scan.versionLess('25.01', '24.09'));
+  });
+
+  // ---------- dashboard security ----------
+  const agent = require('../engine/agent');
+  await new Promise((r) => agent.server.listen(agent.PORT, '127.0.0.1', r));
+  const req = (p, headers) => new Promise((resolve) => {
+    const r = http.request({ host: '127.0.0.1', port: agent.PORT, path: p, headers }, (res) => { let b = ''; res.on('data', (d) => { b += d; }); res.on('end', () => resolve({ code: res.statusCode, body: b })); });
+    r.on('error', () => resolve({ code: 0 })); r.end();
+  });
+  await t('dashboard refuses other hosts, missing tokens and foreign origins', async () => {
+    const host = `127.0.0.1:${agent.PORT}`;
+    assert((await req('/api/status', { Host: 'evil.example:17668', 'x-kg-token': agent.TOKEN })).code === 403, 'host');
+    assert((await req('/api/status', { Host: host })).code === 401, 'no token');
+    assert((await req('/api/status', { Host: host, 'x-kg-token': 'x'.repeat(48) })).code === 401, 'bad token');
+    assert((await req('/api/status', { Host: host, 'x-kg-token': agent.TOKEN, Origin: 'http://evil.example' })).code === 403, 'origin');
+    assert((await req('/api/status', { Host: host, 'x-kg-token': agent.TOKEN })).code === 200, 'good');
+    assert((await req('/../engine/agent.js', { Host: host })).code !== 200, 'path traversal');
+    assert((await req('/index.html', { Host: host })).code === 200, 'ui');
+  });
+  agent.server.close();
+
+  urgent.stop(); slow.stop();
+  fs.rmSync(process.env.KG_DATA, { recursive: true, force: true });
+  const failed = results.filter((r) => !r[1]).length;
+  console.log(`\n${results.length - failed}/${results.length} passed`);
+  process.exit(failed ? 1 : 0);
+})();

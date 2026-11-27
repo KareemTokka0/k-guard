@@ -27,9 +27,17 @@ function tamperedCopy(dest) {
   return dest;
 }
 function unsignedExe(dest) {
-  // A tiny program built from source with the .NET compiler that ships with Windows; it only waits and exits.
+  // A tiny program built from source with the .NET compiler that ships with Windows. It waits and exits; given
+  // "run <exe> <args>" it first starts that program (to play a loader that launches the next stage).
   const cs = dest.replace(/\.exe$/i, '.cs');
-  fs.writeFileSync(cs, 'class P { static void Main(string[] a) { System.Threading.Thread.Sleep(a.Length > 0 ? int.Parse(a[0]) : 30000); } }');
+  fs.writeFileSync(cs, [
+    'using System; using System.Diagnostics; using System.Threading;',
+    'class P { static void Main(string[] a) {',
+    '  if (a.Length >= 2 && a[0] == "run") { var si = new ProcessStartInfo(a[1], a.Length > 2 ? a[2] : ""); si.UseShellExecute = false; si.CreateNoWindow = true; Process.Start(si); }',
+    '  int ms = 30000; if (a.Length == 1) int.TryParse(a[0], out ms); if (a.Length > 3) int.TryParse(a[3], out ms);',
+    '  Thread.Sleep(ms);',
+    '} }'
+  ].join('\n'));
   const csc = path.join(process.env.SystemRoot, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
   execFileSync(csc, ['/nologo', '/target:winexe', `/out:${dest}`, cs]);
   fs.rmSync(cs);
