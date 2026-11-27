@@ -10,13 +10,18 @@ const WEAK = { short: 'قصير', 'digits-only': 'أرقام بس', 'letters-onl
 const verr = (e) => VERR[e && e.message] || ('حصلت مشكلة: ' + (e && e.message));
 
 let vEntries = []; let vAudit = { weak: [], reused: [] }; let vEditing = null;
+// The vault session secret from unlock: kept only in this variable, so a reload means unlocking again.
+let vS = null;
+const vact = (name, args) => act(name, { ...(args || {}), s: vS });
 
 async function vRefresh() {
   let st; try { st = await act('vault-status'); } catch (e) { toast(verr(e)); return; }
-  $('#vCreate').hidden = st.exists; $('#vLocked').hidden = !st.exists || st.unlocked; $('#vOpen').hidden = !st.unlocked;
+  if (!st.unlocked) vS = null;
+  const open = st.unlocked && !!vS;
+  $('#vCreate').hidden = st.exists; $('#vLocked').hidden = !st.exists || open; $('#vOpen').hidden = !open;
   $('#vWait').textContent = st.waitSeconds ? `محاولات غلط كتير: استنى ${st.waitSeconds} ثانية` : '';
-  if (!st.unlocked) { vEntries = []; return; }
-  try { vEntries = await act('vault-list'); vAudit = await act('vault-audit'); } catch (e) { if (e.message === 'vault-locked') return vRefresh(); toast(verr(e)); }
+  if (!open) { vEntries = []; return; }
+  try { vEntries = await vact('vault-list'); vAudit = await vact('vault-audit'); } catch (e) { if (e.message === 'vault-locked') return vRefresh(); toast(verr(e)); }
   vRender();
 }
 
@@ -48,16 +53,16 @@ function vRender() {
       <div class="vbtns"><button class="small primary" data-copy="${esc(e.id)}">انسخ الباسورد</button> <button class="small" data-copyu="${esc(e.id)}">انسخ اليوزر</button> <button class="small" data-show="${esc(e.id)}">اعرض</button> <button class="small" data-edit="${esc(e.id)}">عدّل</button> <button class="small danger-outline" data-del="${esc(e.id)}">امسح</button></div></div>`;
   }).join('');
   const on = (sel, fn) => $('#vList').querySelectorAll(sel).forEach((b) => b.addEventListener('click', () => fn(b).catch((e) => { if (e.message === 'vault-locked') vRefresh(); toast(verr(e)); })));
-  on('[data-copy]', async (b) => { const x = await act('vault-get', { id: b.dataset.copy }); await copySecret(x.password); toast('الباسورد اتنسخ، وهيتمسح من الحافظة بعد 30 ثانية'); });
+  on('[data-copy]', async (b) => { const x = await vact('vault-get', { id: b.dataset.copy }); await copySecret(x.password); toast('الباسورد اتنسخ، وهيتمسح من الحافظة بعد 30 ثانية'); });
   on('[data-copyu]', async (b) => { const x = vEntries.find((e) => e.id === b.dataset.copyu); await navigator.clipboard.writeText(x.username || ''); toast('اليوزر اتنسخ'); });
   on('[data-show]', async (b) => {
     const el = document.getElementById('pw-' + b.dataset.show);
     if (el.textContent) { el.textContent = ''; b.textContent = 'اعرض'; return; }
-    const x = await act('vault-get', { id: b.dataset.show }); el.textContent = x.password + (x.notes ? '\n' + x.notes : ''); b.textContent = 'خبّي';
+    const x = await vact('vault-get', { id: b.dataset.show }); el.textContent = x.password + (x.notes ? '\n' + x.notes : ''); b.textContent = 'خبّي';
     setTimeout(() => { el.textContent = ''; b.textContent = 'اعرض'; }, 20000);
   });
-  on('[data-edit]', async (b) => { const x = await act('vault-get', { id: b.dataset.edit }); openForm(x); });
-  on('[data-del]', async (b) => { const x = vEntries.find((e) => e.id === b.dataset.del); if (!confirm(`هتمسح باسورد ${x.site} (${x.username}) نهائي. تمام؟`)) return; await act('vault-remove', { id: x.id }); vRefresh(); });
+  on('[data-edit]', async (b) => { const x = await vact('vault-get', { id: b.dataset.edit }); openForm(x); });
+  on('[data-del]', async (b) => { const x = vEntries.find((e) => e.id === b.dataset.del); if (!confirm(`هتمسح باسورد ${x.site} (${x.username}) نهائي. تمام؟`)) return; await vact('vault-remove', { id: x.id }); vRefresh(); });
 }
 
 let clipTimer = null;
@@ -83,7 +88,7 @@ function vInit() {
     if (a !== b) return toast('الباسوردين مش زي بعض');
     if ([...a].length < 12) return toast(VERR['vault-master-too-short']);
     const btn = ev.submitter; btn.disabled = true; btn.textContent = 'بيعمل الخزنة...';
-    try { await act('vault-create', { master: a }); $('#vCreateForm').reset(); toast('الخزنة اتعملت ومفتوحة'); } catch (e) { toast(verr(e)); }
+    try { const r = await act('vault-create', { master: a }); vS = r.session || null; $('#vCreateForm').reset(); toast('الخزنة اتعملت ومفتوحة'); } catch (e) { toast(verr(e)); }
     btn.disabled = false; btn.textContent = 'اعمل الخزنة'; vRefresh();
   });
   $('#vUnlockForm').addEventListener('submit', async (ev) => {
@@ -91,18 +96,18 @@ function vInit() {
     const btn = ev.submitter; btn.disabled = true; btn.textContent = 'بيفتح...';
     try {
       const r = await act('vault-unlock', { master: $('#vMaster').value });
-      if (!r.ok) toast(r.reason === 'wait' ? `استنى ${r.waitSeconds} ثانية` : VERR['vault-bad-master']); else $('#vMaster').value = '';
+      if (!r.ok) toast(r.reason === 'wait' ? `استنى ${r.waitSeconds} ثانية` : VERR['vault-bad-master']); else { vS = r.session || null; $('#vMaster').value = ''; }
     } catch (e) { toast(verr(e)); }
     btn.disabled = false; btn.textContent = 'افتح'; vRefresh();
   });
-  $('#vLockBtn').addEventListener('click', async () => { await act('vault-lock').catch(() => {}); vRefresh(); });
+  $('#vLockBtn').addEventListener('click', async () => { vS = null; await act('vault-lock').catch(() => {}); vRefresh(); });
   $('#vAddBtn').addEventListener('click', () => openForm(null));
   $('#fCancel').addEventListener('click', closeForm);
   $('#fGen').addEventListener('click', async () => { const r = await act('vault-generate', { length: 20 }); $('#fPass').value = r.password; });
   $('#vEntryForm').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     const entry = { site: $('#fSite').value, url: $('#fUrl').value, username: $('#fUser').value, password: $('#fPass').value, notes: $('#fNotes').value };
-    try { if (vEditing) await act('vault-update', { id: vEditing, patch: entry }); else await act('vault-add', { entry }); closeForm(); toast('اتحفظ'); } catch (e) { toast(verr(e)); }
+    try { if (vEditing) await vact('vault-update', { id: vEditing, patch: entry }); else await vact('vault-add', { entry }); closeForm(); toast('اتحفظ'); } catch (e) { toast(verr(e)); }
     vRefresh();
   });
   $('#vSearch').addEventListener('input', vRender);
@@ -110,7 +115,7 @@ function vInit() {
     const f = $('#vCsv').files[0]; if (!f) return;
     const csv = await f.text(); $('#vCsv').value = '';
     try {
-      const r = await act('vault-import', { csv });
+      const r = await vact('vault-import', { csv });
       alert(`اتنقل ${r.imported} باسورد للخزنة.\n${r.duplicates ? r.duplicates + ' كانوا موجودين بالفعل.\n' : ''}${r.conflicts ? r.conflicts + ' موجودين بباسورد مختلف (ما اتغيروش، راجعهم بنفسك).\n' : ''}${r.skipped ? r.skipped + ' من غير باسورد اتسابوا.\n' : ''}\nمهم جدًا: امسح ملف ${f.name} دلوقتي (وفضّي سلة المحذوفات)، لأن فيه كل الباسوردات مكشوفة.\nبعدها دوس "افحص لو اتسرّبت".`);
     } catch (e) { toast(verr(e)); }
     vRefresh();
@@ -118,7 +123,7 @@ function vInit() {
   $('#vCheckBtn').addEventListener('click', async () => {
     const b = $('#vCheckBtn'); b.disabled = true; b.textContent = 'بيفحص...';
     try {
-      const r = await act('vault-breach');
+      const r = await vact('vault-breach');
       toast(r.breached ? `${r.breached} باسورد اتسرّب قبل كده. غيّرهم من المواقع نفسها` : `اتفحص ${r.checked} باسورد، ومفيش ولا واحد متسرّب`);
     } catch (e) { toast(verr(e)); }
     b.disabled = false; b.textContent = 'افحص لو اتسرّبت'; vRefresh();

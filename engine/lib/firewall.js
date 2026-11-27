@@ -12,13 +12,15 @@ const BROWSERS = new Set(require('./core').threats.browsers.map(lower));
 const TRUSTED_LOCATION = /^c:\\(windows|program files|program files \(x86\))\\|^c:\\users\\[^\\]+\\appdata\\local\\(google\\chrome|microsoft\\edge|bravesoftware\\brave-browser|vivaldi|programs\\opera)[^\\]*\\application\\/i;
 
 // PowerShell single-quoted literal: the only special character is ' itself, written twice.
-const psQuote = (s) => "'" + String(s).replace(/'/g, "''") + "'";
+// PowerShell also ends a single-quoted string at the curly quotes U+2018..U+201B, and Windows file names may hold
+// them: a file named a’;payload;’.exe would otherwise run code here, in the SYSTEM service. Double every one.
+const psQuote = (s) => "'" + String(s).replace(/['‘-‛]/g, (c) => c + c) + "'";
 
 // Paths that must never get a block rule: Windows itself, K Guard itself, real browsers.
 function isProtectedPath(p) {
   const l = lower(p);
   if (!l) return 'empty';
-  if (!/^[a-z]:\\/.test(l) || /[\0-\x1f"<>|*?]/.test(l)) return 'not-a-plain-path';
+  if (!/^[a-z]:\\/.test(l) || /[\0-\x1f"<>|*?‘-‛`$]/.test(l)) return 'not-a-plain-path';
   if (/^[a-z]:\\windows\\/.test(l)) return 'windows';
   if (/^[a-z]:\\program files( \(x86\))?\\k guard\\/.test(l)) return 'k-guard';
   const root = lower(ROOT).replace(/\\?$/, '\\');

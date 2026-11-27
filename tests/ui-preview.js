@@ -23,8 +23,8 @@ const fakeStatus = { version: '0.2.0-preview', started: new Date().toISOString()
 async function action(name, a = {}) {
   switch (name) {
     case 'vault-status': return vault.status();
-    case 'vault-create': return vault.create(String(a.master || ''));
-    case 'vault-unlock': return vault.unlock(String(a.master || ''));
+    case 'vault-create': return vault.create(String(a.master || '')).then((r) => ({ ...r, session: 'p'.repeat(64) }));
+    case 'vault-unlock': return vault.unlock(String(a.master || '')).then((r) => (r.ok ? { ...r, session: 'p'.repeat(64) } : r));
     case 'vault-lock': return vault.lock('user');
     case 'vault-list': return vault.list();
     case 'vault-get': return vault.get(String(a.id || ''));

@@ -1,6 +1,7 @@
 ﻿# K Guard: one weakening action, run only after the user approved Windows' UAC prompt.
 #   -Action AllowFile -Kind asr|cfa -File <exact path>   let one program past an ASR rule or into protected folders
 #   -Action SetMode -Mode strict|audit                     protection mode, kept in admin-only %ProgramData%\K Guard\policy.json
+#   -Action BrowserLockdown                               turn off password saving in Chrome and Edge (HKLM policy)
 #   -Action Unblock -File <exact path>                     remove K Guard's outbound firewall block for one program
 param([string]$Action, [string]$Kind, [string]$File, [string]$Mode, [string]$Report = '')
 $ErrorActionPreference = 'Stop'
@@ -20,6 +21,14 @@ try {
     ([ordered]@{ mode = $Mode; changed = (Get-Date).ToString('o'); by = $env:USERNAME } | ConvertTo-Json -Compress) | Set-Content -LiteralPath $pol -Encoding UTF8
     Step 'mode' 'ok' $Mode
     Write-Audit ([ordered]@{ kind = 'mode'; mode = $Mode })
+  } elseif ($Action -eq 'BrowserLockdown') {
+    # Machine policy: Chrome and Edge stop offering to save passwords, and malware running as the user cannot undo it.
+    foreach ($k in 'HKLM:\SOFTWARE\Policies\Google\Chrome', 'HKLM:\SOFTWARE\Policies\Microsoft\Edge') {
+      if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }
+      New-ItemProperty -Path $k -Name 'PasswordManagerEnabled' -PropertyType DWord -Value 0 -Force | Out-Null
+      Step 'policy' 'ok' "$k PasswordManagerEnabled=0"
+    }
+    Write-Audit ([ordered]@{ kind = 'browser-lockdown' })
   } elseif ($Action -eq 'Unblock') {
     if (-not $File) { throw 'no file' }
     $rules = @(Get-NetFirewallRule -Group 'K Guard' -Direction Outbound -ErrorAction SilentlyContinue | Where-Object { ($_ | Get-NetFirewallApplicationFilter).Program -eq $File })

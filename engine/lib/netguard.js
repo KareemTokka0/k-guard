@@ -223,7 +223,9 @@ function createNetGuard({ worker, log, firewall, now, options } = {}) {
       if (valid && RUNTIMES.has(name)) return g.tier === 'exfil' ? { action: 'alert', code: 'EXFIL_DOMAIN_RUNTIME', group: g } : { action: 'allow', why: 'runtime-deaddrop' };
       if (valid && TRUSTED_SIGNERS.has(signer)) return { action: 'allow', why: 'trusted-signer' };
       if (valid && !userDir) return { action: 'allow', why: 'signed-installed' };
-      if (!c.sig) return { action: 'retry' }; // signature unknown yet: decide next tick
+      // Signed by a company we do not know, installed per-user (Medal, Overwolf, Vesktop...): warn, never kill.
+      if (valid) return g.tier === 'exfil' ? { action: 'alert', code: 'EXFIL_DOMAIN_SIGNED', group: g } : { action: 'allow', why: 'signed-deaddrop' };
+      if (!c.sig || !c.sig.status || c.sig.status === 'Unknown') return { action: 'retry' }; // signature unknown yet: decide next tick
       if (g.tier === 'deaddrop' && !userDir) return { action: 'allow', why: 'deaddrop-installed' };
       return { action: 'kill+block', code: 'EXFIL_DOMAIN', group: g };
     }
@@ -239,7 +241,7 @@ function createNetGuard({ worker, log, firewall, now, options } = {}) {
   async function act(c, d) {
     const name = path.win32.basename(c.path);
     const host = c.names[0] || c.ip;
-    const base = { action: d.action, process: c.path, pid: c.pid, remote: c.ip, port: c.port, host, names: c.names.slice(0, 5), signature: c.sig && c.sig.status, signer: c.sig && c.sig.signer };
+    const base = { action: d.action, process: c.path, path: c.path, pid: c.pid, remote: c.ip, port: c.port, host, names: c.names.slice(0, 5), signature: c.sig && c.sig.status, signer: c.sig && c.sig.signer };
     if (d.action === 'kill' || d.action === 'kill+block') {
       let killed = [];
       try { killed = arr(await worker.call('kill', { pid: c.pid, tree: true }, 10000)); } catch (e) { st.errors++; st.lastError = 'kill: ' + e.message; }
@@ -257,6 +259,10 @@ function createNetGuard({ worker, log, firewall, now, options } = {}) {
       logFn('network', 'critical', { ...base, group: d.group && d.group.id, killed, blocked, reasons: [{ code: d.code, ar }] });
     } else if (d.action === 'alert') {
       st.alerts++;
+      if (d.code === 'EXFIL_DOMAIN_SIGNED') {
+        logFn('network', 'danger', { ...base, group: d.group && d.group.id, reasons: [{ code: d.code, ar: `برنامج موقّع من ${base.signer || 'شركة مش معروفة'} (${name}) بيبعت بيانات لـ${d.group.ar} (${host}). لو ده برنامج إنت مسطّبه وبيرفع حاجة بعلمك (زي كليبات لديسكورد) سيبه، لو مش عارفه اقفله وافحص الجهاز` }] });
+        return;
+      }
       logFn('network', 'danger', { ...base, group: d.group && d.group.id, reasons: [{ code: d.code, ar: `سكريبت شغال بـ ${name} بيبعت بيانات لـ${d.group.ar} (${host}). لو ده سكريبت إنت عامله سيبه، لو مش عارفه يبقى غالبًا برنامج سرقة: اقفله وافحص الجهاز` }] });
     } else if (d.action === 'block') {
       let blocked = null;
