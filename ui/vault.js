@@ -131,7 +131,7 @@ function vInit() {
   $('#lockBrowsersBtn').addEventListener('click', async () => {
     if (!confirm('كروم وإيدج مش هيعرضوا يحفظوا باسوردات تاني، وهيكتبوا "managed by your organization". الباسوردات المحفوظة فيهم دلوقتي بتفضل لحد ما تمسحها بنفسك. تمام؟')) return;
     const r = await act('browser-lockdown').catch((e) => ({ ok: false, error: e.message }));
-    toast(r.ok ? 'اتقفل. اقفل كروم وإيدج وافتحهم تاني' : 'ما اتقفلش: ' + (r.error || ''));
+    toast(r.ok ? 'اتقفل. اقفل كروم وإيدج وافتحهم تاني' : r.declined ? 'اتلغت' : 'ما اتقفلش');
   });
 }
 
