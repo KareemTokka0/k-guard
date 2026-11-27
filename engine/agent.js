@@ -18,6 +18,7 @@ const vault = require('./lib/vault');
 const breach = require('./lib/breach');
 const lanscan = require('./lib/lanscan');
 const firewall = require('./lib/firewall').createFirewall();
+const camguard = require('./lib/camguard').createCamGuard(ps.slow);
 
 const PORT = Number(process.env.KG_PORT || 17660);
 const TOKEN_FILE = path.join(DATA_DIR, 'dashboard-token.txt');
@@ -257,7 +258,7 @@ function shutdown(why) {
   stopping = true;
   record('engine', 'info', { message: 'agent stopping', why });
   try { fs.rmSync(path.join(DATA_DIR, 'agent-heartbeat.json'), { force: true }); } catch { }
-  procguard.stop(); filewatch.stop(); persist.stop(); ps.urgent.stop(); ps.slow.stop();
+  procguard.stop(); filewatch.stop(); camguard.stop(); vault.lock('agent-stop'); persist.stop(); ps.urgent.stop(); ps.slow.stop();
   if (tray) tray.kill();
   server.close();
   setTimeout(() => process.exit(0), 300);
@@ -279,6 +280,7 @@ async function main() {
   procguard.start();
   filewatch.start();
   persist.start().catch((e) => record('engine', 'error', { message: 'persist start: ' + e.message }));
+  camguard.start();
   setInterval(tailSystemEvents, 2000);
   watchDefender();
   const beat = () => writeJson(path.join(DATA_DIR, 'agent-heartbeat.json'), { pid: process.pid, time: new Date().toISOString(), version: VERSION });

@@ -203,6 +203,20 @@ const liveAgent = () => {
     assert(ev.action === 'asr-noise' && ev.severity === 'info', `${ev.action} ${ev.severity}`);
   });
 
+  await t('camera/mic guard: spyware in AppData is killed, installed signed apps are quiet', () => {
+    const cam = require('../engine/lib/camguard');
+    const V = { status: 'Valid', signer: 'Zoom Video Communications, Inc.' };
+    const N = { status: 'NotSigned' };
+    assert(cam.judge('C:\\Users\\k\\AppData\\Roaming\\svc\\host.exe', N, 'strict') === 'kill', 'unsigned appdata');
+    assert(cam.judge('C:\\Users\\k\\AppData\\Roaming\\svc\\host.exe', N, 'audit') === 'danger', 'audit mode kills');
+    assert(cam.judge('C:\\Users\\k\\AppData\\Local\\Temp\\x.exe', null, 'strict') === 'kill', 'unknown sig in temp');
+    assert(cam.judge('D:\\temp\\New folder0\\Game\\game.exe', N, 'strict') === 'danger', 'unsigned elsewhere');
+    assert(cam.judge('C:\\Program Files\\Old\\old.exe', N, 'strict') === 'warn', 'unsigned installed');
+    assert(cam.judge('C:\\Users\\k\\AppData\\Roaming\\Zoom\\bin\\Zoom.exe', V, 'strict') === 'notice', 'signed per-user');
+    assert(cam.judge('C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', V, 'strict') === 'quiet', 'chrome');
+    assert(cam.inUse({ start: '134330178721698587', stop: '0' }) && !cam.inUse({ start: '134330178721698587', stop: '134330178844501777' }) && cam.inUse({ start: '134330178844501778', stop: '134330178844501777' }), 'in use');
+  });
+
   // ---------- protection mode lives in an admin-only file ----------
   await t('installed mode comes from policy.json, never from the user\'s settings.json', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kg-policy-'));
