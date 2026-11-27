@@ -1,0 +1,5 @@
+bin/node.exe
+*.log
+runtime/
+tests/sim/out/
+node_modules/
