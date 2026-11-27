@@ -125,11 +125,21 @@ async function killChain(p, a) {
   const root = procs.get(rootPid) || a.tainted || p;
   const audit = settings.mode === 'audit';
   let killed = [];
+  // The parent may not be in the table yet (both processes can arrive in the same poll, child first). Ask Windows
+  // directly and climb while the ancestors are things no legitimate chain starts from.
+  const extra = audit ? [] : await suspiciousAncestors(root);
   if (!audit) {
-    try { killed = arr(await urgent.call('kill', { pid: root.pid, tree: true })); } catch { /* already gone */ }
+    for (const anc of extra) { try { killed = killed.concat(arr(await urgent.call('kill', { pid: anc.pid, tree: true }))); } catch { } }
+    try { killed = killed.concat(arr(await urgent.call('kill', { pid: root.pid, tree: true }))); } catch { /* already gone */ }
     if (root.pid !== p.pid) { try { killed = killed.concat(arr(await urgent.call('kill', { pid: p.pid, tree: true }))); } catch { } }
+    killed = [...new Set(killed)];
   }
-  const files = [...new Set([p.path, root.path].filter((f) => f && inUserSpace(f)))];
+  const files = [...new Set([p.path, root.path, ...extra.map((x) => x.path)].filter((f) => f && inUserSpace(f)))];
+  // A program the user trusted that turns out to start an attack loses that trust.
+  const chainPaths = new Set([p.path, root.path, ...extra.map((x) => x.path)].filter(Boolean).map(lower));
+  const before = state.trusted.length;
+  state.trusted = state.trusted.filter((t) => !chainPaths.has(lower(t.path)));
+  if (state.trusted.length !== before) saveState();
   const q = [];
   if (!audit && settings.quarantineCritical) for (const f of files) { const r = await quarantine.put(f, a.reasons.map((x) => x.code).join(',')); if (r) q.push(r); }
   const ev = record('process', 'critical', {
@@ -137,6 +147,29 @@ async function killChain(p, a) {
     root: { pid: root.pid, name: root.name, path: root.path }, killed, quarantined: q.map((x) => x.id), reasons: a.reasons
   });
   bus.emit('alert', { kind: 'killed', event: ev, title: 'K Guard وقّف هجوم', body: a.reasons[0].ar });
+}
+
+// Ancestors of `start` that came out of an archive or run unsigned from the user's hidden folders. Stops at the
+// first ordinary ancestor (Explorer, a signed program in Program Files, K Guard's own tools).
+async function suspiciousAncestors(start) {
+  const out = [];
+  let cur = start;
+  for (let depth = 0; depth < 4; depth++) {
+    const ppid = cur.ppid;
+    if (!ppid || ownPids.has(ppid)) break;
+    let par = procs.get(ppid);
+    if (!par || !par.path) { try { const info = await urgent.call('proc', { pid: ppid }, 5000); if (info) { par = { ...info, ...(par || {}) }; par.path = par.path || info.path; } } catch { } }
+    if (!par || !par.path) break;
+    // A reused process id: the "parent" started after the child.
+    if (par.created && cur.created && Date.parse(par.created) > Date.parse(cur.created)) break;
+    const n = base(par.name || par.path);
+    if (['explorer.exe', 'services.exe', 'svchost.exe', 'winlogon.exe', 'userinit.exe'].includes(n) || isDevTool(par)) break;
+    let bad = isArchiveTemp(par.path) || !!par.taint;
+    if (!bad && inUserSpace(par.path)) { const s = await sigOf(par.path); bad = s.status !== 'Valid'; }
+    if (!bad) break;
+    out.push(par); cur = par;
+  }
+  return out;
 }
 
 async function askAbout(p, a) {

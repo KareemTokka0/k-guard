@@ -150,3 +150,6 @@ document.querySelectorAll('input[name=mode]').forEach((r) => r.addEventListener(
 $('#showInfo').addEventListener('change', refresh);
 refresh();
 setInterval(refresh, 5000);
+// Background windows throttle timers; catch up the moment the window is looked at again.
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+window.addEventListener('focus', refresh);
