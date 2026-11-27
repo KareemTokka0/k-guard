@@ -58,6 +58,10 @@ function chromeProfiles() {
 function countSavedPasswords(profileDir) {
   const src = path.join(profileDir, 'Login Data');
   if (!fs.existsSync(src)) return 0;
+  // Where K Guard is installed, its password guard kills any program but the installed engine that reads this file
+  // (that is the point). A copy run from elsewhere (tests, the project folder) must not trip it: skip the count.
+  const installedNode = path.join(process.env.ProgramFiles || 'C:\\Program Files', 'K Guard', 'bin', 'node.exe');
+  if (fs.existsSync(path.join(process.env.ProgramData || 'C:\\ProgramData', 'K Guard', 'install.json')) && lower(process.execPath) !== lower(installedNode)) return null;
   let sqlite; try { sqlite = require('node:sqlite'); } catch { return null; }
   const tmp = path.join(DATA_DIR, `ld-${process.pid}.db`);
   try {

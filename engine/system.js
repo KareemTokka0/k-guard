@@ -57,7 +57,12 @@ async function onCredentialRead(d) {
   if (sig && sig.status === 'Valid' && /^c:\\windows\\/i.test(proc) && /^Microsoft/.test(sig.signer || '') && !SCRIPT_HOSTS.has(name)) return;
   recentKills.set(pid, Date.now());
   let killed = []; try { killed = arr(await urgent.call('kill', { pid, tree: true })); } catch { }
-  const q = /^c:\\(windows|program files|programdata\\microsoft\\)/i.test(proc) ? null : await require('./lib/quarantine').put(proc, 'credential-theft');
+  killed = killed.map((k) => (k && typeof k === 'object' ? (k.pid || k.Id || k.ProcessId || JSON.stringify(k)) : k));
+  // Kill, but quarantine only an unknown program. A runtime signed by a well-known publisher (node.exe, python.exe)
+  // is not the thief, the script it ran is; moving the runtime away would break every other program that uses it
+  // (and once removed K Guard's own engine from the project folder).
+  const signedRuntime = sig && sig.status === 'Valid' && TRUSTED_SIGNERS.test(sig.signer || '');
+  const q = /^c:\\(windows|program files|programdata\\microsoft\\)/i.test(proc) || signedRuntime ? null : await require('./lib/quarantine').put(proc, 'credential-theft');
   log('credential', 'critical', {
     action: 'killed', file: obj, process: proc, pid, killed, quarantined: q && q.id, signature: sig && sig.status, user: d.SubjectUserName,
     reasons: [{ code: 'CREDENTIAL_READ', ar: `برنامج غير المتصفح (${path.basename(proc)}) حاول يقرا ملف الباسوردات أو المفاتيح بتاع المتصفح. ده بالظبط اللي برامج السرقة بتعمله، فـ K Guard قتله فورًا` }]
