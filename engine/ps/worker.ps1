@@ -128,13 +128,44 @@ function Get-Posture {
   $o
 }
 
+# K Guard's own identity for notifications: Windows shows "K Guard" and its shield instead of "Windows PowerShell".
+# An unpackaged app registers an AppUserModelID under HKCU (no admin needed) with a display name and an icon.
+$KgAppId = 'KGuard.Shield'
+function Get-KgIcon {
+  $dir = Join-Path $env:LOCALAPPDATA 'K Guard'
+  $png = Join-Path $dir 'kguard-icon.png'
+  if (Test-Path -LiteralPath $png) { return $png }
+  New-Item -ItemType Directory -Force -Path $dir | Out-Null
+  Add-Type -AssemblyName System.Drawing
+  $s = 256
+  $bmp = New-Object Drawing.Bitmap $s, $s
+  $g = [Drawing.Graphics]::FromImage($bmp)
+  $g.SmoothingMode = 'AntiAlias'; $g.TextRenderingHint = 'AntiAliasGridFit'
+  $f = $s / 32.0
+  $pts = [Drawing.PointF[]]@(@(16, 2), @(29, 7), @(27, 19), @(16, 30), @(5, 19), @(3, 7) | ForEach-Object { New-Object Drawing.PointF ($_[0] * $f), ($_[1] * $f) })
+  $g.FillPolygon((New-Object Drawing.SolidBrush ([Drawing.Color]::FromArgb(255, 21, 101, 192))), $pts)
+  $font = New-Object Drawing.Font 'Segoe UI', (13 * $f), ([Drawing.FontStyle]::Bold), ([Drawing.GraphicsUnit]::Pixel)
+  $sf = New-Object Drawing.StringFormat; $sf.Alignment = 'Center'; $sf.LineAlignment = 'Center'
+  $g.DrawString('K', $font, [Drawing.Brushes]::White, (New-Object Drawing.RectangleF (3 * $f), (2 * $f), (26 * $f), (26 * $f)), $sf)
+  $g.Dispose(); $bmp.Save($png, [Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
+  $png
+}
+function Register-KgAppId {
+  $key = "HKCU:\Software\Classes\AppUserModelId\$KgAppId"
+  $icon = Get-KgIcon
+  if (-not (Test-Path $key)) { New-Item -Path $key -Force | Out-Null }
+  Set-ItemProperty -Path $key -Name DisplayName -Value 'K Guard'
+  Set-ItemProperty -Path $key -Name IconUri -Value $icon
+  Set-ItemProperty -Path $key -Name IconBackgroundColor -Value 'FF1565C0'
+  Set-ItemProperty -Path $key -Name ShowInSettings -Value 1 -Type DWord
+}
 function Show-Toast([string]$title, [string]$body) {
+  try { Register-KgAppId; $app = $KgAppId } catch { $app = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe' }
   [void][Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
   [void][Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime]
   $esc = { param($s) [Security.SecurityElement]::Escape($s) }
   $xml = New-Object Windows.Data.Xml.Dom.XmlDocument
   $xml.LoadXml("<toast><visual><binding template='ToastGeneric'><text>$(& $esc $title)</text><text>$(& $esc $body)</text></binding></visual></toast>")
-  $app = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
   [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($app).Show([Windows.UI.Notifications.ToastNotification]::new($xml))
   $true
 }

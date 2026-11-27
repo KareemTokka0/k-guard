@@ -19,7 +19,8 @@ const MARKER_FILES = new Set([
 const GROUP = /([-._[(]|^)(vitality|codex|skidrow|reloaded|plaza|empress|tenoke|razor1911|cpy|hoodlum|3dm|dodi|fitgirl|elamigos|xatab|igg-?games|tinyiso|steampunks|i_know|ali213|online-?fix|rune|flt|darksiders|chronos|simplex|doge|kaos|prophet|p2p)(\s*repacks?)?($|[\])\s.])/i;
 const GROUP_STRONG = /(vitality|skidrow|empress|tenoke|razor1911|cpy|3dm|dodi|fitgirl|elamigos|xatab|igg-?games|steampunks|ali213|online-?fix)/i;
 const WAREZ_TAG = /\[(www\.)?[a-z0-9-]+\.(com|net|org|to|ws|ir|cc|xyz|site|games)\]|wifi4games|www\.[a-z0-9-]+\.(com|net|org)/i;
-const CRACK_WORD = /(^|[^a-z])(crack(ed)?|keygen|patch(ed)?[ ._-]?only|activator|kms(pico|auto)|loader|serial|unlocker|nocd|no-?cd|fix(ed)?[ ._-]?only)([^a-z]|$)/i;
+// "keygen" but not ssh-keygen / gpg keygen tools that ship with Git, OpenSSH and GnuPG.
+const CRACK_WORD = /(^|[^a-z])(crack(ed)?|(?<!ssh-|gpg-|ssh_|ssl-)keygen|patch(ed)?[ ._-]?only|activator|kms(pico|auto)|loader|serial|unlocker|nocd|no-?cd|fix(ed)?[ ._-]?only)([^a-z]|$)/i;
 const DISABLE_AV = /(disable|turn[ ._-]?off|kill|remove|stop)[ ._-]*(windows[ ._-]*)?(defender|antivirus|anti-virus|security|av\b|smartscreen|firewall)|defender[ ._-]*(control|remover|off|disabler)|dcontrol|dfcontrol/i;
 
 // A Steam game folder outside any Steam library, carrying the file that lets it start without Steam.
@@ -53,7 +54,9 @@ function programSignals(exePath, up = 3) {
       const le = lower(e);
       if (MARKER_FILES.has(le)) add({ code: 'CRACK_EMULATOR', weight: 4, ar: `جنبه ملف "${e}"، ودي ملفات بتيجي مع الألعاب المكركة بس (محاكي Steam أو إعدادات الكراك)` });
       else if (le === 'steam_appid.txt' && !/\\steamapps\\common\\/i.test(dir)) add(STEAM_OUTSIDE(e));
-      else if (i <= 1) { const s = nameSignal(e); if (s && (s.code === 'CRACK_GROUP' || s.code === 'CRACK_WORD' || s.code === 'DISABLE_AV_TOOL')) add({ ...s, ar: s.ar.replace('الاسم', 'جنبه ملف أو فولدر اسمه') }); }
+      // Neighbours' names count only outside Program Files: an admin-installed tool folder (Git's usr\bin has
+      // ssh-keygen.exe, patch.exe...) is full of names that mean something else there.
+      else if (i <= 1 && !/^c:\\program files( \(x86\))?\\/.test(ld)) { const s = nameSignal(e); if (s && (s.code === 'CRACK_GROUP' || s.code === 'CRACK_WORD' || s.code === 'DISABLE_AV_TOOL')) add({ ...s, ar: s.ar.replace('الاسم', 'جنبه ملف أو فولدر اسمه') }); }
     }
     dir = path.dirname(dir);
   }
