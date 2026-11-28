@@ -32,7 +32,11 @@ const TRUSTED_SIGNERS = /^(Microsoft (Corporation|Windows)|Anthropic, PBC|Google
 
 function log(type, severity, data) {
   const ev = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 5), time: new Date().toISOString(), source: 'system', type, severity, ...data };
-  try { fs.appendFileSync(EVENTS, JSON.stringify(ev) + '\n'); } catch { }
+  try {
+    const st = fs.existsSync(EVENTS) ? fs.statSync(EVENTS) : null;
+    if (st && st.size > 20 * 1024 * 1024) fs.renameSync(EVENTS, EVENTS + '.1'); // the agent's reader starts over
+    fs.appendFileSync(EVENTS, JSON.stringify(ev) + '\n');
+  } catch { }
   return ev;
 }
 
@@ -45,6 +49,14 @@ function microsoftReader(proc, sig) {
   if (!sig || sig.status !== 'Valid' || !/^Microsoft/.test(sig.signer || '')) return false;
   if (SCRIPT_HOSTS.has(lower(path.basename(proc)))) return false;
   return /^c:\\windows\\/i.test(proc) || /^c:\\program files\\windowsapps\\microsoft\.[^\\]+_8wekyb3d8bbwe\\/i.test(proc);
+}
+// The browser's own helpers (updater setup.exe, notification_helper, identity_helper, cookie_exporter) are signed by
+// the browser maker and live inside the browser's install folder. A copy of them anywhere else is not trusted.
+const BROWSER_MAKERS = /^(Google LLC|Microsoft Corporation|Brave Software, Inc\.|Opera Norway AS|Vivaldi Technologies AS|Mozilla Corporation)$/;
+function browserHelper(proc, sig) {
+  if (!sig || sig.status !== 'Valid' || !BROWSER_MAKERS.test(sig.signer || '')) return false;
+  if (SCRIPT_HOSTS.has(lower(path.basename(proc)))) return false;
+  return TRUSTED_LOCATION.test(proc) && /\\(google\\chrome|microsoft\\edge|bravesoftware\\brave-browser|vivaldi|opera|mozilla firefox)[^\\]*\\/i.test(proc);
 }
 async function onCredentialRead(d) {
   const obj = d.ObjectName || '';
@@ -63,7 +75,7 @@ async function onCredentialRead(d) {
   // A program signed by Microsoft running from Windows itself (backup, indexer) is allowed, but never a script
   // host or copy tool: "powershell Copy-Item ...\Login Data" is exactly what stealers do.
   let sig = null; try { sig = await urgent.call('sig', { path: proc }, 8000); } catch { }
-  if (microsoftReader(proc, sig)) return;
+  if (microsoftReader(proc, sig) || browserHelper(proc, sig)) return;
   recentKills.set(pid, Date.now());
   let killed = []; try { killed = arr(await urgent.call('kill', { pid, tree: true })); } catch { }
   killed = killed.map((k) => (k && typeof k === 'object' ? (k.pid || k.Id || k.ProcessId || JSON.stringify(k)) : k));
@@ -201,6 +213,8 @@ async function plantCanaries(reason) {
     const before = new Set(arr(readJson(CANARY_LIST, [])).map(lower));
     for (const f of canaryPaths(inst)) {
       try {
+        // This runs as SYSTEM inside the user's folders: a junction swapped in would make it write elsewhere.
+        if (require('./lib/core').hasReparse(f)) { log('engine', 'warn', { message: 'ransomware bait skipped: link in path', file: f }); continue; }
         let same = false; try { same = fs.readFileSync(f, 'utf8') === CANARY_BODY; } catch { }
         if (!same) {
           // Rewrite in place (a hidden or read-only copy cannot be replaced by a plain create): open the existing one and truncate it.
@@ -339,4 +353,4 @@ function main() {
 }
 
 if (require.main === module) main();
-module.exports = { microsoftReader, onCredentialRead, onDefender, onCanaryTouch, CRED_FILES, log, _canaries: () => canaries, _setCanaries: (list) => { canaries = new Set(list.map(lower)); } };
+module.exports = { microsoftReader, browserHelper, onCredentialRead, onDefender, onCanaryTouch, CRED_FILES, log, _canaries: () => canaries, _setCanaries: (list) => { canaries = new Set(list.map(lower)); } };

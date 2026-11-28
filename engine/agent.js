@@ -230,7 +230,7 @@ async function action(name, args = {}) {
     case 'uninstall-restore': return uninstaller.restore(String(args.id || ''), { runElevated });
     case 'settings-get': return pickSettings();
     case 'settings-set': return setSettings(args || {});
-    case 'delete-quarantined': quarantine.remove(args.id); return { ok: true };
+    case 'delete-quarantined': { if (!(await decide.confirmElevated())) return { ok: false, declined: true }; quarantine.remove(args.id); return { ok: true }; } // evidence: only with an admin's OK
     case 'harden': return runElevated('harden', ['-Mode', 'Apply', '-UserHome', process.env.USERPROFILE, '-LocalAppData', process.env.LOCALAPPDATA, '-ProtectFolders', (settings.protectFolders || []).join('|')]);
     case 'unharden': return runElevated('harden', ['-Mode', 'Restore', '-UserHome', process.env.USERPROFILE, '-LocalAppData', process.env.LOCALAPPDATA]);
     case 'set-mode': {
@@ -416,7 +416,7 @@ const server = http.createServer(async (req, res) => {
     if (origin && origin !== `http://${host}`) return send(403, { error: 'origin' });
     try {
       if (url.pathname === '/api/status') return send(200, status());
-      if (url.pathname === '/api/events') return send(200, recentEvents(Number(url.searchParams.get('limit')) || 200));
+      if (url.pathname === '/api/events') return send(200, recentEvents(Math.min(1000, Number(url.searchParams.get('limit')) || 200)));
       if (url.pathname === '/api/action' && req.method === 'POST') {
         let body = ''; for await (const c of req) { body += c; if (body.length > 1e6) return send(413, {}); }
         const { name, args } = JSON.parse(body || '{}');
@@ -427,7 +427,7 @@ const server = http.createServer(async (req, res) => {
   }
   let file = url.pathname === '/' ? '/index.html' : url.pathname;
   file = path.normalize(path.join(UI, file));
-  if (!file.startsWith(UI)) return send(403, 'no', 'text/plain');
+  if (!file.startsWith(UI + path.sep)) return send(403, 'no', 'text/plain');
   fs.readFile(file, (err, data) => err ? send(404, 'not found', 'text/plain') : send(200, data, TYPES[path.extname(file)] || 'application/octet-stream'));
 });
 

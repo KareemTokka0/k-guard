@@ -175,6 +175,8 @@ function describe(e) {
     'usb:inserted': [`فلاشة دخلت: ${e.label || e.drive || ''}`, e.findings ? why : 'اتفحصت وطلعت نضيفة'], 'usb:cleaned': [`الفلاشة ${e.drive || ''} اتنضفت`, `${e.quarantined || 0} ملف فيروس اتعزل، ${e.unhidden || 0} فولدر رجع ظاهر`],
     'scan:defender-start': [`بدأ ${scanName(e.scan)}`, e.path || ''], 'scan:defender-done': [`${scanName(e.scan)} خلص${e.threats ? `: لقى ${e.threats}` : ': مفيش حاجة'}`, why || (e.minutes != null ? `خد ${e.minutes} دقيقة` : '')],
     'decision:held-game-mode': ['اتمنع وانت بتلعب', why],
+    'uninstall:vendor-done': [`اتشال: ${e.name || ''}`, e.leftovers ? `لقى ${e.leftovers} حاجة فاضلة` : ''], 'uninstall:cleaned': [`اتنضّفت بواقي ${e.name || ''}`, `${e.removed || 0} حاجة اتشالت ومتحفوظة نسخة منها`],
+    'settings:exception-added': ['إنت عملت استثناء', why], 'settings:exception-removed': ['استثناء اتشال', ''],
     'browser:extension': [`إضافة خطر في ${e.browserName || 'المتصفح'}: ${e.name || ''}`, why], 'browser:shortcut': ['اختصار المتصفح اتلعب فيه', why],
     'settings:browser-shield-on': ['مانع الإعلانات اتسطب في كروم', ''], 'settings:user-trusted-extension': ['إنت قلت إن إضافة بتاعتك', why], 'updates:checked': [`تحديثات البرامج: ${e.count || 0} برنامج قديم`, e.risky ? `${e.risky} منهم مهم` : '']
   };
