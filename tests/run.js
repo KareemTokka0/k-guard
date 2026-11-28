@@ -122,6 +122,12 @@ const liveAgent = () => {
   const pg = require('../engine/lib/procguard');
   const L = process.env.LOCALAPPDATA, R = process.env.APPDATA, T = process.env.TEMP;
   const A = (o) => pg.assess({ pid: 99990, ppid: 99991, ...o }).action;
+  await t('conhost: ConPTY terminals (VS Code, SSH) live, the hidden-command loader trick is killed', () => {
+    const C = 'C:\\Windows\\System32\\conhost.exe';
+    assert(A({ name: 'conhost.exe', path: C, cmdline: '\\??\\C:\\WINDOWS\\system32\\conhost.exe --headless --width 120 --height 30 --signal 0x9a0 --server 0x998' }) !== 'kill', 'ConPTY killed');
+    assert(A({ name: 'conhost.exe', path: C, cmdline: 'conhost.exe --headless cmd.exe /c C:\\Users\\a\\AppData\\Roaming\\x\\run.bat' }) === 'kill', 'loader trick allowed');
+    assert(A({ name: 'conhost.exe', path: C, cmdline: 'conhost.exe --headless --server 0x1 powershell.exe -enc AAAA' }) === 'kill', 'payload hidden behind --server allowed');
+  });
   await t('process rules', () => {
     assert(A({ name: 'Setup.exe', path: `${T}\\Temp1_game.zip\\Setup.exe` }) === 'ask', 'archive temp');
     assert(A({ name: 'Setup.exe', path: `${T}\\Rar$EXa1234.5678\\Setup.exe` }) === 'ask', 'winrar temp');
@@ -264,7 +270,7 @@ const liveAgent = () => {
   });
 
   // ---------- phase-2 modules (their own suites; the LAN suite does one live scan, so only with KG_LIVE_TESTS) ----------
-  for (const suite of ['vault-test.js', 'netguard-test.js'].concat(process.env.KG_LIVE_TESTS ? ['lanscan-test.js'] : [])) {
+  for (const suite of ['vault-test.js', 'netguard-test.js', 'uninstall-test.js'].concat(process.env.KG_LIVE_TESTS ? ['lanscan-test.js'] : [])) {
     await t('suite ' + suite, () => {
       const r = require('child_process').spawnSync(process.execPath, [path.join(__dirname, suite)], { encoding: 'utf8', timeout: 300000 });
       const last = String(r.stdout || '').trim().split('\n').pop();
@@ -405,6 +411,16 @@ const liveAgent = () => {
     assert(!ex.has('cam', { path: 'C:\\Tools\\obs\\obs64.exe' }), 'kind leaks');
     assert(ex.has('process', { path: 'D:\\renamed.exe', sha256: 'abc123' }), 'hash match');
     assert(!ex.has('evil', { path: 'C:\\x.exe' }) && ex.list().length === 2, 'unknown kind accepted');
+    // A file in a user-writable folder that was swapped keeps its name but not its contents.
+    const dl = path.join(os.tmpdir(), 'kg-exc-tool-' + process.pid + '.exe'); fs.writeFileSync(dl, 'original');
+    const good = await require('../engine/lib/core').sha256File(dl);
+    fs.writeFileSync(process.env.KG_EXCEPTIONS, JSON.stringify([{ id: 'b1', kind: 'net', path: dl, sha256: good }, { id: 'b2', kind: 'net', path: 'C:\\Program Files\\App\\app.exe', sha256: 'ff' }]));
+    await sleep(20);
+    assert(await ex.check('net', dl), 'original file not excepted');
+    fs.writeFileSync(dl, 'swapped by malware'); await sleep(20);
+    assert(!(await ex.check('net', dl)), 'swapped file inherited the exception');
+    assert(ex.has('net', { path: 'C:\\Program Files\\App\\app.exe' }), 'admin-only path needs no hash');
+    fs.rmSync(dl, { force: true });
     fs.rmSync(process.env.KG_EXCEPTIONS, { force: true });
     assert(!ex.has('net', { path: 'C:\\Tools\\obs\\obs64.exe' }), 'cache kept a deleted list');
     for (const bad of [{ mode: 'audit' }, { quarantineCritical: false }, { allowNeedsAdmin: false }, { watchDownloads: [] }]) {
@@ -414,6 +430,21 @@ const liveAgent = () => {
     const s = await agent.action('settings-set', { usbDefenderScan: false, updIgnore: ['Google.Chrome'] });
     assert(s.usbDefenderScan === false && s.updIgnore[0] === 'Google.Chrome', 'safe setting not saved');
     await agent.action('settings-set', { usbDefenderScan: true, updIgnore: [] });
+  });
+  await t('elevate.ps1 exceptions survive a round trip (PowerShell 5.1 JSON array nesting)', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kg-elev-'));
+    const a = path.join(dir, 'app one.exe'); const b = path.join(dir, 'tool.exe'); fs.writeFileSync(a, 'a'); fs.writeFileSync(b, 'b');
+    const run = (args) => require('child_process').spawnSync(process.env.SystemRoot + '\\System32\\WindowsPowerShell\\v1.0\\powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(ROOT, 'engine', 'ps', 'elevate.ps1'), ...args, '-DataDir', dir], { encoding: 'utf8', windowsHide: true });
+    for (const [k, f] of [['net', a], ['process', b], ['cam', a]]) { const r = run(['-Action', 'AddException', '-Kind', k, '-File', f]); assert(r.status === 0, `add ${k} failed: ${r.stdout}${r.stderr}`); }
+    const refused = run(['-Action', 'AddException', '-Kind', 'process', '-File', 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe']);
+    assert(refused.status !== 0, 'script host accepted as an exception');
+    const read = () => JSON.parse(fs.readFileSync(path.join(dir, 'exceptions.json'), 'utf8').replace(/^\uFEFF/, ''));
+    let list = read(); assert(Array.isArray(list) && list.length === 3 && list.every((x) => x.kind && x.path && x.sha256), 'list after 3 adds: ' + JSON.stringify(list).slice(0, 300));
+    const rm = run(['-Action', 'RemoveException', '-File', list[1].id]); assert(rm.status === 0, 'remove failed');
+    list = read(); assert(list.length === 2 && list.every((x) => x.kind !== 'process'), 'remove result');
+    const one = run(['-Action', 'RemoveException', '-File', list[0].id]); assert(one.status === 0, 'remove to one');
+    list = read(); assert(Array.isArray(list) && list.length === 1, 'single item not kept as an array: ' + JSON.stringify(list));
+    fs.rmSync(dir, { recursive: true, force: true });
   });
   await t('password guard: Microsoft PC Manager (Store app) may read browser keys; fakes and script hosts may not', () => {
     const { microsoftReader } = require('../engine/system');

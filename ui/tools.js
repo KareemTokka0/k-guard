@@ -89,7 +89,8 @@ async function unStart(a) {
   const broken = !a.uninstallString;
   if (!confirm(`هتشيل ${a.name}${a.publisher ? ' (' + a.publisher + ')' : ''}.\n\n1. ${broken ? 'البرنامج ده مالوش برنامج إزالة، فهيتشال بالقوة.' : 'برنامج الإزالة بتاعه هيفتح: كمّل خطواته.'}\n2. بعدها K Guard هيدوّر على اللي فضل ويوريهولك تختار.\n\nنكمّل؟`)) return;
   unFlow(`<div class="card flow"><b>${esc(a.name)}</b><p class="muted">${broken ? 'بيدوّر على بواقي البرنامج...' : 'برنامج الإزالة الأصلي شغال. كمّل خطواته، وK Guard مستني.'}</p><div class="bar indet"><i></i></div></div>`);
-  let r; try { r = await act('app-uninstall', { key: a.key, force: broken }); } catch (e) { unFlow(findingHTML({ sev: 'warn', title: 'الإزالة ما كملتش', body: esc(e.message) })); return; }
+  let r; try { r = await act('app-uninstall', { key: a.key, force: broken }); } catch (e) { unFlow(findingHTML({ sev: 'warn', title: 'الإزالة ما كملتش', body: /^refused/.test(e.message) ? 'K Guard مش بيشيل البرنامج ده عشان ويندوز أو برامج تانية محتاجاه.' : esc(e.message) })); return; }
+  if (r.cancelled) { unFlow(findingHTML({ sev: 'info', title: 'الإزالة اتلغت', body: 'برنامج الإزالة اتقفل قبل ما يكمّل، فمفيش حاجة اتشالت.' })); return; }
   unPlan = { app: a, items: r.leftovers || [], vendor: r.vendor };
   unShowPlan();
 }
@@ -100,14 +101,14 @@ function unShowPlan() {
   const vend = p.vendor ? (p.vendor.ok ? 'برنامج الإزالة الأصلي خلص.' : p.vendor.skipped ? 'اتشال بالقوة (مالوش برنامج إزالة).' : `برنامج الإزالة الأصلي رجّع كود ${esc(p.vendor.code)}.`) : '';
   if (!items.length) { unFlow(findingHTML({ sev: 'ok', title: `${esc(p.app.name)} اتشال ومفيش بواقي`, body: vend })); unLoad(true); return; }
   unFlow(`<div class="card flow"><h3>${esc(p.app.name)}: لقيت ${items.length} حاجة فاضلة</h3><p class="muted">${vend} المعلَّم عليه هو اللي متأكدين إنه تبع البرنامج. الباقي راجعه بنفسك. كل حاجة هتتنقل لنسخة احتياطية تقدر ترجّعها.</p>
-    <div class="leftovers">${items.map((x, i) => `<label class="lo ${x.confidence}"><input type="checkbox" data-lo="${i}" ${x.confidence === 'high' ? 'checked' : ''}><span class="badge ${x.confidence === 'high' ? 'ok' : x.confidence === 'medium' ? 'warn' : 'info'}">${KIND_AR[x.kind] || x.kind}</span><span><span class="path">${esc(x.path)}</span><small class="muted">${esc(x.why || '')}${x.size ? ' • ' + fmtMB(x.size / 1024) : ''}</small></span></label>`).join('')}</div>
+    <div class="leftovers">${items.map((x, i) => `<label class="lo ${x.confidence}"><input type="checkbox" data-lo="${i}" ${x.checked ? 'checked' : ''}><span class="badge ${x.confidence === 'high' ? 'ok' : x.confidence === 'medium' ? 'warn' : 'info'}">${KIND_AR[x.kind] || x.kind}</span><span><span class="path">${esc(x.path)}</span><small class="muted">${esc(x.why || '')}${x.size ? ' • ' + fmtMB(x.size / 1024) : ''}</small></span></label>`).join('')}</div>
     <div class="hero-actions"><button class="danger" id="unClean">شيل المعلَّم عليه</button><button class="ghost" id="unSkip">سيبهم</button></div><p class="hint">ويندوز هيطلب موافقة مدير مرة واحدة.</p></div>`);
   $('#unSkip').addEventListener('click', () => { unFlow(''); unLoad(true); });
   $('#unClean').addEventListener('click', async () => {
     const pick = $$('#unFlow [data-lo]').filter((c) => c.checked).map((c) => items[Number(c.dataset.lo)]);
     if (!pick.length) { toast('ما اخترتش حاجة'); return; }
     const b = $('#unClean'); b.disabled = true; b.textContent = 'مستني موافقة ويندوز...';
-    const r = await act('app-clean', { key: p.app.key, items: pick }).catch((e) => ({ ok: false, error: e.message }));
+    const r = await act('app-clean', { key: p.app.key, ids: pick.map((x) => x.id) }).catch((e) => ({ ok: false, error: e.message }));
     if (r.ok) { unFlow(findingHTML({ sev: 'ok', title: `${esc(p.app.name)} اتشال من جذوره`, body: `اتشال ${r.removed || pick.length} حاجة.${r.failed ? ` ${r.failed} ما اتشالوش (مفتوحين): هيتشالوا بعد إعادة التشغيل.` : ''} النسخة الاحتياطية تحت لو احتجتها.` })); unLoad(true); }
     else { b.disabled = false; b.textContent = 'شيل المعلَّم عليه'; toast(r.declined ? 'الموافقة اتلغت' : 'ما اتشالوش: ' + (r.error || '')); }
   });

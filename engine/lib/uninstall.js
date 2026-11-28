@@ -66,8 +66,10 @@ const PROTECTED = [
   [/^microsoft edge( update| webview2.*)?$|webview2 runtime/i, 'edge'],
   [/^k guard\b/i, 'k-guard'],
   [/windows defender|microsoft defender|^update for windows|^security update for|^hotfix for|^microsoft update health tools|^windows pc health check|^microsoft (gameinput|windows desktop runtime)|^vs_|^vcpp_crt|^directx/i, 'windows'],
+  [/^microsoft windows /i, 'windows'],
+  [/\bredistributables?\b/i, 'runtime'],
   [/^(intel|amd|nvidia|realtek|qualcomm).*(driver|chipset|management engine|graphics|audio|ethernet|wireless|bluetooth|serial io|rapid storage)/i, 'driver'],
-  [/\bdriver\b|driver package|^windows driver package/i, 'driver']
+  [/^(?!.*(uninstaller|booster|easy|updater|genius|talent|manager|utility)).*(\bdriver\b|driver package)/i, 'driver']
 ];
 
 // ---------- pure helpers ----------
@@ -88,7 +90,7 @@ function classifyProgram(p) {
 
 function cleanName(displayName) {
   let s = String(displayName || '');
-  s = s.replace(/\((x64|x86|64[- ]?bit|32[- ]?bit|amd64|arm64|[^)]*\d+\.\d+[^)]*|remove only|user|machine|per[- ]user)\)/gi, ' ');
+  s = s.replace(/\([^)]*\)|\[[^\]]*\]/g, ' '); // (x64 en-US), (Remove only), [ ViP ]
   s = s.replace(/\b(x64|x86|amd64|arm64|64[- ]?bit|32[- ]?bit)\b/gi, ' ');
   s = s.replace(/\b(version|ver\.?|v)\s*\d[\w.\-]*/gi, ' ');
   s = s.replace(/\s\d+(\.\d+)+[\w\-.]*/g, ' ').replace(/\s(19|20)\d\d\b/g, (m) => m); // keep "Office 2019"-like years
@@ -217,7 +219,7 @@ const isInside = (p, root) => { const a = lower(trimSlash(p)); const b = lower(t
 // never a generic vendor key; or the program's own Uninstall key.
 function protectedRegKey(key, ctx) {
   const k = trimSlash(key).replace(/^HKEY_CURRENT_USER\\/i, 'HKCU\\').replace(/^HKEY_LOCAL_MACHINE\\/i, 'HKLM\\');
-  if (BAD_PATH_CHARS.test(k) && /[`$"\0-\x1f]/.test(k)) return 'not-a-plain-key';
+  if (!k || /[`$"\0-\x1f]/.test(k)) return 'not-a-plain-key';
   const l = lower(k);
   const un = /^hk(cu|lm)\\software\\(wow6432node\\)?microsoft\\windows\\currentversion\\uninstall\\([^\\]+)$/.exec(l);
   if (un) return (ctx.keyPath && lower(trimSlash(ctx.keyPath)) === l) ? null : 'other-uninstall-key';
@@ -300,8 +302,12 @@ function judgeLeftovers(items, ctx) {
     kept.push(Object.assign({}, it, { id: crypto.createHash('sha1').update(id).digest('hex').slice(0, 12), checked: j.checked, note: j.reason || undefined }));
   }
   // A folder inside another listed folder is covered by its parent.
-  const folders = kept.filter((x) => x.kind === 'folder' || x.kind === 'file');
-  const final = kept.filter((x) => !((x.kind === 'folder' || x.kind === 'file' || x.kind === 'shortcut') && folders.some((f) => f !== x && f.kind === 'folder' && isInside(x.path, f.path) && lower(trimSlash(x.path)) !== lower(trimSlash(f.path)))));
+  // A ticked parent covers its children; an unticked parent does not (the child may be the only safe part).
+  const parents = kept.filter((x) => x.checked && (x.kind === 'folder' || (x.kind === 'shortcut' && x.isFolder)));
+  const final = kept.filter((x) => !((x.kind === 'folder' || x.kind === 'file' || x.kind === 'shortcut') && parents.some((f) => f !== x && isInside(x.path, f.path) && lower(trimSlash(x.path)) !== lower(trimSlash(f.path)))));
+  // Registry: a listed key covers its subkeys.
+  const keys = final.filter((x) => x.kind === 'regkey' && x.checked);
+  for (let i = final.length - 1; i >= 0; i--) { const x = final[i]; if (x.kind === 'regkey' && keys.some((k) => k !== x && lower(x.path).startsWith(lower(k.path) + '\\'))) final.splice(i, 1); }
   const groups = KIND_ORDER.map((k) => ({ kind: k, ar: KIND_AR[k], items: final.filter((x) => x.kind === k) })).filter((g) => g.items.length);
   return { items: final, groups, refused };
 }

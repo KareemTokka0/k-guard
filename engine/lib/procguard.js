@@ -77,7 +77,12 @@ function assess(p) {
   }
   // K Guard's own agent is started exactly this way from Program Files (admin-only), so that one is allowed.
   const ownAgent = /--headless\s+"?c:\\program files\\k guard\\bin\\node\.exe"?\s+"?c:\\program files\\k guard\\engine\\agent\.js"?(\s+--open)?\s*$/.test(cmd);
-  if (name === 'conhost.exe' && /--headless/.test(cmd) && !ownAgent) {
+  // Pseudo-consoles (ConPTY: VS Code, Cursor, JetBrains, Windows Terminal, OpenSSH) start
+  // "conhost.exe --headless --width N --height N --signal 0x.. --server 0x.." with handles and no command. The loader
+  // trick passes a command after --headless instead ("conhost --headless cmd /c ...").
+  const afterHost = cmd.replace(/^.*?conhost\.exe"?/i, '');
+  const conpty = /--server\s+0x[0-9a-f]+/i.test(afterHost) && !/\.(exe|cmd|bat|ps1|vbs|vbe|js|jse|hta|dll)\b/i.test(afterHost) && !tainted;
+  if (name === 'conhost.exe' && /--headless/.test(cmd) && !ownAgent && !conpty) {
     reasons.push({ code: 'HEADLESS_CONSOLE', ar: 'نافذة أوامر مخفية (conhost --headless)، ودي حيلة برامج التحميل الخبيثة عشان تشتغل من غير ما تشوفها' });
     action = 'kill';
   }

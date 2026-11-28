@@ -1,5 +1,6 @@
 'use strict';
 // Shared paths, settings, the event log and small helpers used by every module.
+require('./envguard');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
@@ -45,7 +46,14 @@ function readJson(file, fallback) {
 function writeJson(file, value) {
   const tmp = file + '.' + process.pid + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(value, null, 2));
-  fs.renameSync(tmp, file);
+  // Windows refuses the rename while another program (Defender, a backup or sync client) has the file open for a
+  // moment: try again briefly instead of losing the write.
+  for (let i = 0; ; i++) {
+    try { fs.renameSync(tmp, file); return; } catch (e) {
+      if (i >= 8 || !['EPERM', 'EBUSY', 'EACCES'].includes(e.code)) { try { fs.rmSync(tmp, { force: true }); } catch { } throw e; }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25 * (i + 1));
+    }
+  }
 }
 
 const settings = Object.assign({}, DEFAULT_SETTINGS, readJson(SETTINGS, {}));
@@ -54,7 +62,7 @@ const badWatch = !Array.isArray(settings.watchDownloads) || !settings.watchDownl
 if (badWatch) settings.watchDownloads = DEFAULT_SETTINGS.watchDownloads;
 settings.watchDownloads = settings.watchDownloads.filter((d) => d && fs.existsSync(d));
 if (!['strict', 'audit'].includes(settings.mode)) settings.mode = 'strict';
-// The installed K Guard takes its protection mode from %ProgramData%K Guardpolicy.json, which only an
+// The installed K Guard takes its protection mode from %ProgramData%\K Guard\policy.json, which only an
 // administrator can write (Users have read access). settings.json is the user's own file, so malware running as the
 // user could switch it to "audit" and walk past every guard; the copy there is ignored once K Guard is installed.
 const POLICY = process.env.KG_POLICY || path.join(process.env.ProgramData || 'C:\\ProgramData', 'K Guard', 'policy.json');
@@ -70,6 +78,13 @@ const userMode = settings.mode;
 if (INSTALLED) {
   Object.defineProperty(settings, 'mode', { get: policyMode, set() { }, enumerable: false });
 }
+// Keys that would loosen protection are fixed to their strong value in the installed copy, whatever settings.json
+// says (malware running as the user can write that file, then kill the agent so the watchdog restarts it).
+// testAutoAnswer only exists for the test suite, from an environment variable, never in the installed copy.
+const LOCKED = { allowNeedsAdmin: true, quarantineCritical: true, removeMaliciousPersistence: true, testAutoAnswer: '' };
+if (INSTALLED) {
+  for (const [k, v] of Object.entries(LOCKED)) Object.defineProperty(settings, k, { value: v, writable: false, enumerable: false, configurable: false });
+} else if (settings.testAutoAnswer && !process.env.KG_TEST_ANSWER) settings.testAutoAnswer = '';
 function saveSettings(patch) { const p = { ...patch }; if (INSTALLED) delete p.mode; Object.assign(settings, p); writeJson(SETTINGS, { ...settings, ...(INSTALLED ? {} : { mode: settings.mode }) }); }
 
 const state = Object.assign({ trusted: [], persistenceBaseline: null, alerts: 0 }, readJson(STATE, {}));

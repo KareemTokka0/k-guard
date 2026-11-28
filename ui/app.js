@@ -147,7 +147,7 @@ function renderFindings() {
 }
 
 // ---------- events ----------
-const TYPE_IC = { process: 'bolt', download: 'down', file: 'file', persistence: 'refresh', credential: 'key', defender: 'shield', protection: 'shield', privacy: 'cam', ransomware: 'flame', network: 'net', usb: 'usb', scan: 'scan', vault: 'lock', quarantine: 'box', engine: 'gear', decision: 'game', updates: 'refresh', settings: 'gear', 'lan-scan': 'net', fix: 'check', browser: 'browser' };
+const TYPE_IC = { process: 'bolt', download: 'down', file: 'file', persistence: 'refresh', credential: 'key', defender: 'shield', protection: 'shield', privacy: 'cam', ransomware: 'flame', network: 'net', usb: 'usb', scan: 'scan', vault: 'lock', quarantine: 'box', engine: 'gear', decision: 'game', updates: 'refresh', settings: 'gear', 'lan-scan': 'net', fix: 'check', browser: 'browser', uninstall: 'trash' };
 function important(e) { return (e.severity !== 'info' && e.type !== 'engine') || e.type === 'usb' || (e.type === 'scan' && e.action === 'defender-done'); }
 function describe(e) {
   const r = (e.reasons || e.signals || []).filter((x) => x && (x.weight == null || x.weight > 0))[0];
