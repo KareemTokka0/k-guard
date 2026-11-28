@@ -1,5 +1,6 @@
 'use strict';
 // K Guard agent: runs in the signed-in user's session. Starts every guard, shows alerts, serves the dashboard.
+require('./lib/envguard'); // first: the installed copy ignores KG_* environment variables
 const fs = require('fs');
 const path = require('path');
 const http = require('http');
@@ -22,6 +23,8 @@ const camguard = require('./lib/camguard').createCamGuard(new ps.Worker()); // o
 const updater = require('./lib/updater');
 const browsers = require('./lib/browsers');
 const exceptions = require('./lib/exceptions');
+const uninstaller = require('./lib/uninstall');
+let unPrograms = []; const unScans = new Map(); // keyPath -> last leftover scan (clean only removes what it found)
 // Settings the dashboard may change without an administrator: only ones that make protection stronger or are
 // neutral. Turning a guard off or loosening it goes through elevate.ps1 (UAC) instead.
 const SAFE_SETTINGS = {
@@ -196,6 +199,35 @@ async function action(name, args = {}) {
       const r = await runElevated('elevate', ['-Action', 'RemoveDefenderAllow', '-Kind', kind, '-File', file]);
       return { ok: r.code === 0, declined: r.declined };
     }
+    // ---- complete uninstaller (engine/lib/uninstall.js) ----
+    case 'apps-list': {
+      unPrograms = await uninstaller.list();
+      return unPrograms.filter((p) => !p.hidden).map((p) => ({ key: p.keyPath, name: p.name, publisher: p.publisher, version: p.version, size: p.sizeKB, installDate: p.installDate, uninstallString: p.uninstallString || p.quietUninstallString || '', protected: !!p.protected, protectedReason: p.protectedReason }))
+        .sort((a, b) => String(a.name).localeCompare(String(b.name)));
+    }
+    case 'app-uninstall': {
+      if (!unPrograms.length) unPrograms = await uninstaller.list();
+      const app = unPrograms.find((p) => p.keyPath === args.key); if (!app) throw new Error('app-missing');
+      const r = await uninstaller.uninstall(app, { force: !!args.force, programs: unPrograms });
+      if (r.refused) throw new Error('refused:' + r.refused);
+      if (r.cancelled) return { cancelled: true, vendor: r.vendor, leftovers: [] };
+      unScans.set(app.keyPath, r.leftovers);
+      record('uninstall', 'info', { action: 'vendor-done', name: app.name, code: r.vendor && r.vendor.code, forced: !!args.force, leftovers: (r.leftovers.items || []).length });
+      return { vendor: { ok: !!(r.vendor && (r.vendor.ok || r.vendor.skipped)), skipped: !!(r.vendor && r.vendor.skipped), code: r.vendor && r.vendor.code }, leftovers: (r.leftovers.items || []).map((x) => ({ id: x.id, kind: x.kind, path: x.display || x.path, size: x.size, confidence: x.confidence, why: x.why, checked: x.checked })) };
+    }
+    case 'app-clean': {
+      const app = unPrograms.find((p) => p.keyPath === args.key); const scanRes = unScans.get(args.key);
+      if (!app || !scanRes) throw new Error('scan-first');
+      const ids = new Set((args.ids || []).map(String));
+      const picked = (scanRes.items || []).filter((x) => ids.has(String(x.id))); // only what the scan found, never paths from the page
+      const r = await uninstaller.clean(app, picked, { runElevated, scanResult: scanRes, programs: unPrograms });
+      const c = (r.report && r.report.counts) || {};
+      record('uninstall', r.ok || r.partial ? 'info' : 'warn', { action: 'cleaned', name: app.name, removed: c.ok, failed: (c.failed || 0) + (c.locked || 0), backup: r.backup });
+      if (r.ok || r.partial) unScans.delete(args.key);
+      return { ok: !!(r.ok || r.partial), declined: r.declined, removed: c.ok || 0, failed: (c.failed || 0) + (c.locked || 0), error: r.error || r.refused || null };
+    }
+    case 'uninstall-backups': return uninstaller.listBackups().map((b) => ({ id: b.dir, app: b.app && (b.app.name || b.app), time: b.created, count: b.count, restored: b.restored }));
+    case 'uninstall-restore': return uninstaller.restore(String(args.id || ''), { runElevated });
     case 'settings-get': return pickSettings();
     case 'settings-set': return setSettings(args || {});
     case 'delete-quarantined': quarantine.remove(args.id); return { ok: true };

@@ -41,7 +41,7 @@ function createCamGuard(worker) {
     const key = e.cap + '|' + lower(e.path);
     const firstEver = !state.camSeen[key];
     let sig = null; try { sig = await worker.call('sig', { path: e.path }, 15000); } catch { }
-    const verdict = exceptions.has('cam', { path: e.path }) ? 'quiet' : judge(e.path, sig, settings.mode);
+    const verdict = (await exceptions.check('cam', e.path)) ? 'quiet' : judge(e.path, sig, settings.mode);
     if (verdict === 'retry') return false;
     if (firstEver) { state.camSeen[key] = new Date().toISOString(); saveState(); }
     const name = path.win32.basename(e.path);

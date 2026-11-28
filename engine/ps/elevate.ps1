@@ -7,7 +7,11 @@
 #   -Action AddException -Kind process|net|cam|file -File <path> [-Hash] [-Note]   admin-only exceptions list
 #   -Action RemoveException -File <exception id>
 #   -Action RemoveDefenderAllow -Kind asr|cfa -File <path>
-param([string]$Action, [string]$Kind, [string]$File, [string]$Mode, [string]$Hash = '', [string]$Note = '', [string]$Report = '')
+param([string]$Action, [string]$Kind, [string]$File, [string]$Mode, [string]$Hash = '', [string]$Note = '', [string]$Report = '', [string]$DataDir = '')
+if (-not $DataDir) { $DataDir = Join-Path $env:ProgramData 'K Guard' }  # tests pass a temp folder
+# PowerShell 5.1 hands a parsed JSON array down the pipeline as ONE object: @(... | ConvertFrom-Json) would nest the
+# whole old list inside the new one. Read-List enumerates it properly.
+function Read-List($f) { if (-not (Test-Path -LiteralPath $f)) { return @() }; try { return @((Get-Content -LiteralPath $f -Raw -Encoding UTF8 | ConvertFrom-Json) | ForEach-Object { $_ } | Where-Object { $_ -ne $null }) } catch { return @() } }
 $ErrorActionPreference = 'Stop'
 $out = [ordered]@{ action = $Action; kind = $Kind; file = $File; mode = $Mode; steps = New-Object System.Collections.ArrayList }
 function Step($n, $s, $d) { [void]$out.steps.Add([ordered]@{ step = $n; status = $s; detail = "$d" }) }
@@ -15,13 +19,13 @@ function Step($n, $s, $d) { [void]$out.steps.Add([ordered]@{ step = $n; status =
 $hosts = 'powershell.exe', 'powershell_ise.exe', 'pwsh.exe', 'cmd.exe', 'wscript.exe', 'cscript.exe', 'mshta.exe', 'rundll32.exe',
   'regsvr32.exe', 'msbuild.exe', 'installutil.exe', 'regasm.exe', 'regsvcs.exe', 'certutil.exe', 'bitsadmin.exe', 'forfiles.exe',
   'wmic.exe', 'conhost.exe', 'python.exe', 'pythonw.exe', 'node.exe', 'java.exe', 'javaw.exe', 'autoit3.exe'
-$log = Join-Path $env:ProgramData 'K Guard\user-allowed.jsonl'
+$log = Join-Path $DataDir 'user-allowed.jsonl'
 function Write-Audit($o) { $o['time'] = (Get-Date).ToString('o'); $o['user'] = $env:USERNAME; ($o | ConvertTo-Json -Compress) | Add-Content -LiteralPath $log -Encoding UTF8 }
 $code = 1
 try {
   if ($Action -eq 'SetMode') {
     if ('strict', 'audit' -notcontains $Mode) { throw "unknown mode $Mode" }
-    $pol = Join-Path $env:ProgramData 'K Guard\policy.json'
+    $pol = Join-Path $DataDir 'policy.json'
     ([ordered]@{ mode = $Mode; changed = (Get-Date).ToString('o'); by = $env:USERNAME } | ConvertTo-Json -Compress) | Set-Content -LiteralPath $pol -Encoding UTF8
     Step 'mode' 'ok' $Mode
     Write-Audit ([ordered]@{ kind = 'mode'; mode = $Mode })
@@ -55,8 +59,8 @@ try {
     }
   } elseif ($Action -eq 'AddException' -or $Action -eq 'RemoveException') {
     # Admin-only exceptions list (engine\lib\exceptions.js). -Kind process|net|cam|file, -File exact path, -Hash optional.
-    $ef = Join-Path $env:ProgramData 'K Guard\exceptions.json'
-    $list = @(); if (Test-Path -LiteralPath $ef) { try { $list = @(Get-Content -LiteralPath $ef -Raw -Encoding UTF8 | ConvertFrom-Json) } catch { $list = @() } }
+    $ef = Join-Path $DataDir 'exceptions.json'
+    $list = @(Read-List $ef)
     if ($Action -eq 'AddException') {
       if ('process', 'net', 'cam', 'file' -notcontains $Kind) { throw "unknown kind $Kind" }
       if (-not $File) { throw 'no file' }
@@ -85,8 +89,8 @@ try {
   } elseif ($Action -eq 'TrustExtension') {
     # $File carries the 32-letter extension ID the user said is theirs.
     if ($File -notmatch '^[a-p]{32}$') { throw 'bad extension id' }
-    $tf = Join-Path $env:ProgramData 'K Guard\trusted-extensions.json'
-    $list = @(); if (Test-Path -LiteralPath $tf) { $list = @(Get-Content -LiteralPath $tf -Raw | ConvertFrom-Json) }
+    $tf = Join-Path $DataDir 'trusted-extensions.json'
+    $list = @(Read-List $tf)
     if (-not ($list | Where-Object { $_.id -eq $File })) { $list += [ordered]@{ id = $File; time = (Get-Date).ToString('o'); by = $env:USERNAME } }
     ConvertTo-Json @($list) -Compress | Set-Content -LiteralPath $tf -Encoding UTF8
     Step 'trust' 'ok' $File
@@ -98,8 +102,8 @@ try {
     $rules | Remove-NetFirewallRule
     Step 'unblock' 'ok' "$($rules.Count) rule(s) $File"
     # Remember it, or the firewall guard would block it again on its next connection.
-    $ef = Join-Path $env:ProgramData 'K Guard\exceptions.json'
-    $list = @(); if (Test-Path -LiteralPath $ef) { try { $list = @(Get-Content -LiteralPath $ef -Raw -Encoding UTF8 | ConvertFrom-Json) } catch { $list = @() } }
+    $ef = Join-Path $DataDir 'exceptions.json'
+    $list = @(Read-List $ef)
     $list = @($list | Where-Object { -not ($_.kind -eq 'net' -and $_.path -eq $File) })
     $list += [ordered]@{ id = [guid]::NewGuid().ToString('N').Substring(0, 12); kind = 'net'; path = $File; sha256 = $(if (Test-Path -LiteralPath $File -PathType Leaf) { (Get-FileHash -LiteralPath $File -Algorithm SHA256).Hash.ToLower() } else { '' }); note = 'unblock'; time = (Get-Date).ToString('o'); by = $env:USERNAME }
     ConvertTo-Json @($list) -Depth 3 | Set-Content -LiteralPath $ef -Encoding UTF8

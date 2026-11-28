@@ -47,7 +47,7 @@ const seenDownloads = new Map();
 async function onDownload(file) {
   const name = path.basename(file);
   if (TEMP_DL.test(name)) return;
-  if (exceptions.has('file', { path: file })) return; // the user made an exception (UAC)
+  if (await exceptions.check('file', file)) return; // the user made an exception (UAC)
   let st; try { st = fs.statSync(file); } catch { return; }
   if (!st.isFile()) return;
   const key = file + '|' + st.size + '|' + st.mtimeMs;
@@ -119,7 +119,7 @@ function showInfo(alert) { decide.ask(alert).catch(() => {}); }
 async function onAppData(file) {
   const lf = lower(file);
   if (NOISY.some((r) => r.test(lf))) return;
-  if (exceptions.has('file', { path: file })) return;
+  if (await exceptions.check('file', file)) return;
   let st; try { st = fs.statSync(file); } catch { return; }
   if (!st.isFile()) return;
   const name = path.basename(file);

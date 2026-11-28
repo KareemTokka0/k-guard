@@ -7,6 +7,7 @@
 //     (an update of Claude, Chrome, Adobe...), it allows that exact file so daily work does not break.
 //  4. Watchdog: restarts the user-level agent if it stops.
 // It writes what it sees to %ProgramData%\K Guard\system-events.jsonl, which the agent shows to the user.
+require('./lib/envguard'); // first: the installed copy ignores KG_* environment variables
 process.env.KG_DATA = process.env.KG_DATA || require('path').join(process.env.ProgramData || 'C:\\ProgramData', 'K Guard');
 const fs = require('fs');
 const path = require('path');
@@ -146,8 +147,14 @@ async function autoTrust(id, d) {
   const kind = id === 1121 ? 'asr' : 'cfa';
   // Never trust a script host / LOLBin or anything in Windows: an ASR exclusion applies to every rule, so trusting
   // rundll32 or powershell after one block would switch ASR off for every attack that uses them.
-  const lolbin = SCRIPT_HOSTS.has(lower(path.basename(file))) || /^c:\\windows\\/i.test(file);
-  if (sig && sig.status === 'Valid' && TRUSTED_SIGNERS.test(signer || '') && !lolbin) {
+  // A renamed copy (powershell.exe -> %TEMP%\upd.exe keeps Microsoft's signature) is caught by the name Windows
+  // compiled into the file. And only files where the user cannot write are trusted automatically: anything signed in
+  // AppData or Downloads may be an interpreter that will run whatever script sits next to it.
+  let ver = null; try { ver = await urgent.call('version', { path: file }, 8000); } catch { }
+  const real = [ver && ver.original, ver && ver.internal].filter(Boolean).map((n) => lower(path.basename(String(n).trim())).replace(/\.mui$/, ''));
+  const lolbin = SCRIPT_HOSTS.has(lower(path.basename(file))) || real.some((n) => SCRIPT_HOSTS.has(n) || SCRIPT_HOSTS.has(n + '.exe')) || /^c:\\windows\\/i.test(file);
+  const adminOnly = /^c:\\program files( \(x86\))?\\/i.test(file) && !/^c:\\program files\\k guard\\bin\\node\.exe$/i.test(file);
+  if (sig && sig.status === 'Valid' && TRUSTED_SIGNERS.test(signer || '') && !lolbin && adminOnly) {
     const ps = kind === 'asr' ? `Add-MpPreference -AttackSurfaceReductionOnlyExclusions ${psQuote(file)}` : `Add-MpPreference -ControlledFolderAccessAllowedApplications ${psQuote(file)}`;
     await runPs(['-NoProfile', '-Command', ps]);
     log('protection', 'info', { action: 'auto-trusted', kind, file, signer, target: id === 1123 ? d.Path : d['Process Name'] });

@@ -23,7 +23,7 @@ async function pump() {
 }
 
 async function askNow(alert) {
-  const auto = settings.testAutoAnswer || process.env.KG_TEST_ANSWER;
+  const auto = require('./core').INSTALLED ? '' : (settings.testAutoAnswer || process.env.KG_TEST_ANSWER);
   if (auto) { record('decision', 'info', { auto, title: alert.title, file: alert.file }); return auto; }
   // Game mode: no window over the game. The safe answer is taken and the user hears about it when the game ends.
   if (holdHook && holdHook(alert)) {

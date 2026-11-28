@@ -317,7 +317,7 @@ function createNetGuard({ worker, log, firewall, now, options } = {}) {
         const pe = pids.get(it.pid);
         if (!pe || !pe.info) continue;
         it.path = pe.info.path; it.key = lower(it.path) + '|' + it.ip;
-        if (!decided.has(it.key) && exceptions.has('net', { path: it.path })) { setDecision(it.key, 'allow'); continue; } // the user unblocked it (UAC)
+        if (!decided.has(it.key) && await exceptions.check('net', it.path)) { setDecision(it.key, 'allow'); continue; } // the user unblocked it (UAC)
         if (!decided.has(it.key)) undecided.push(it);
       }
       if (undecided.some((it) => !dns.has(it.ip)) && clock() - dnsAt > 3000) await refreshDns();
