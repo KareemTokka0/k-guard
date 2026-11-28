@@ -75,7 +75,12 @@ try {
   icacls $data /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' /Q | Out-Null
   # Quarantine: users may not even read it.
   icacls (Join-Path $data 'Quarantine') /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /Q | Out-Null
-  if (-not $ProtectFolders) { $ProtectFolders = (@('D:\P R O') | Where-Object { Test-Path $_ }) -join '|' }
+  # Keep the folders the user added from the dashboard on an update; a first install starts with D:\P R O.
+  if (-not $ProtectFolders) {
+    $old = @(); $oldFile = Join-Path $data 'install.json'
+    if (Test-Path -LiteralPath $oldFile) { try { $old = @((Get-Content -LiteralPath $oldFile -Raw -Encoding UTF8 | ConvertFrom-Json).protectFolders | ForEach-Object { $_ } | Where-Object { $_ -and (Test-Path -LiteralPath $_) }) } catch { } }
+    $ProtectFolders = (@('D:\P R O') + $old | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -Unique) -join '|'
+  }
   $inst = [ordered]@{ version = (Get-Content (Join-Path $dest 'engine\lib\core.js') -Raw | Select-String "VERSION = '([^']+)'").Matches[0].Groups[1].Value; installed = (Get-Date).ToString('o'); userName = $UserName; userHome = $UserHome; localAppData = $LocalAppData; protectFolders = @($ProtectFolders -split '\|' | Where-Object { $_ }) }
   $inst | ConvertTo-Json | Set-Content (Join-Path $data 'install.json') -Encoding UTF8
   Step 'data' $true $data

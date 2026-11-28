@@ -26,9 +26,16 @@ const GUARDS = [
     settings: () => row('مين مسموح له', 'المتصفح نفسه من مكان تسطيبه، وبرامج مايكروسوفت الموقّعة (ويندوز وPC Manager). مفيش استثناءات تانية عشان دي أخطر نقطة في الجهاز.', '') },
   { id: 'ransom', name: 'الحماية من الفدية', icon: 'flame', ev: (e) => e.type === 'ransomware' || (e.type === 'protection' && /cfa/.test(e.action || '')) || (e.type === 'defender' && e.action === 'cfa-block'),
     st: () => (status.hardened && sysOn() ? 'on' : status.hardened ? 'part' : 'off'), sub: () => 'فولدرات محمية + ملفات طُعم',
-    what: 'فولدراتك المهمة محدش يقدر يعدّل فيها غير البرامج المعروفة (Controlled Folder Access)، وفيه ملفات طُعم اسمها "K Guard - do not touch": أي برنامج يحاول يشفّرها بيتقتل قبل ما يوصل لملفاتك.',
-    settings: () => `${row('الفولدرات المحمية', ['Documents', 'Pictures', 'Videos', 'Music', 'Desktop'].concat(status.protectFolders || []).map((d) => `<span class="path">${esc(d)}</span>`).join(''), '')}
-      ${defList('cfa', 'برامج مسموح لها تعدّل الفولدرات المحمية')}` },
+    what: 'برنامج الفدية بيشفّر ملفاتك ويطلب فلوس عشان يرجّعها. الحماية هنا طبقتين: (1) ويندوز نفسه (Controlled Folder Access) بيمنع أي برنامج مش معروف إنه يعدّل أو يمسح أو يشفّر أي ملف جوه الفولدرات المحمية، والبرامج المعروفة (أوفيس، فوتوشوب، المتصفح) بتشتغل عادي. (2) K Guard بيحط في كل فولدر محمي ملفين طُعم اسمهم "K Guard - do not touch"، وأي برنامج يلمسهم بيتقتل فورًا قبل ما يكمّل على ملفاتك.',
+    settings: () => {
+      const mine = status.protectFolders || [];
+      return `${row('محميين دايمًا من ويندوز', 'Documents، Pictures، Videos، Music، Desktop، Favorites. دول ويندوز بيحميهم لوحده ومش بيتشالوا.', '')}
+      <div class="srow"><div><b>فولدرات إنت ضفتها</b><small>أي فولدر شغل مهم (مشاريع، صور العملاء، الحسابات). الملفات جوه الفولدر وكل الفولدرات اللي جواه بتتحمى. الطُعم بيتحط فيه خلال نص ساعة.</small>
+        ${mine.length ? mine.map((d) => `<div class="exrow"><span class="path">${esc(d)}</span><button class="ghost small" data-unprotect="${esc(d)}">${ic('trash', 'ic')} شيل الحماية</button></div>`).join('') : '<div class="muted small">مفيش لسه.</div>'}</div></div>
+      <div class="pathadd"><input id="gProtectAdd" dir="ltr" placeholder="D:\\Work"><button class="primary small" id="gProtectBtn">${ic('plus', 'ic')} احمي الفولدر ده</button></div>
+      ${defList('cfa', 'برامج مسموح لها تعدّل الفولدرات المحمية')}
+      ${row('لو برنامج سليم اتمنع', 'هيوصلك إشعار من ويندوز، وفي سجل K Guard هتلاقي زرار "ده برنامج سليم، اسمح له" جنب المنع.', '')}`;
+    } },
   { id: 'net', name: 'الجدار الناري الذكي', icon: 'net', exc: 'net', ev: (e) => e.type === 'network' || (e.type === 'settings' && /net/.test(e.action || '')),
     st: () => (sysOn() ? 'on' : 'off'), sub: () => 'بيقطع تسريب البيانات لتليجرام وديسكورد',
     what: 'برامج السرقة بتبعت اللي سرقته لبوت تليجرام أو webhook ديسكورد أو موقع رفع ملفات في ثواني. K Guard بيبص على كل اتصال، وأي برنامج (مش المتصفح ومش البرنامج الرسمي) يعمل كده بيتقتل ويتقفل عليه النت.',
@@ -162,6 +169,20 @@ function bindDrawer() {
     try { gSettings = await act('settings-set', { watchDownloads: gSettings.watchDownloads.concat([d]) }); toast('الفولدر بقى متراقب'); drawGuard(); } catch (e) { toast(e.message === 'bad-path' ? 'الفولدر ده مش موجود' : 'ما اتضافش'); }
   });
   const h = $('#gHarden'); if (h) h.addEventListener('click', () => { closeGuard(); harden(); });
+  const PERR = { 'bad-path': 'اكتب المسار الكامل زي D:\\Work', missing: 'الفولدر ده مش موجود', system: 'ده فولدر نظام أو درايف كامل: حمايته بتوقف البرامج نفسها' };
+  const pb = $('#gProtectBtn'); if (pb) pb.addEventListener('click', async () => {
+    const d = $('#gProtectAdd').value.trim(); if (!d) { toast(PERR['bad-path']); return; }
+    pb.disabled = true; pb.textContent = 'مستني موافقة ويندوز...';
+    const r = await act('protect-folder-add', { folder: d }).catch((e) => ({ ok: false, error: e.message }));
+    toast(r.ok ? 'الفولدر بقى محمي من الفدية' : r.declined ? 'الموافقة اتلغت' : (PERR[r.error] || 'ما اتحماش: ' + (r.error || '')));
+    await refresh(); drawGuard();
+  });
+  b.querySelectorAll('[data-unprotect]').forEach((c) => c.addEventListener('click', async () => {
+    if (!confirm(`هتشيل الحماية من الفدية عن:\n${c.dataset.unprotect}\n\nأي برنامج هيقدر يعدّل ويشفّر الملفات اللي فيه. ويندوز هيطلب موافقة مدير.`)) return;
+    c.disabled = true;
+    const r = await act('protect-folder-remove', { folder: c.dataset.unprotect }).catch(() => ({}));
+    toast(r.ok ? 'الحماية اتشالت عن الفولدر' : r.declined ? 'اتلغت' : 'ما اتشالتش'); await refresh(); drawGuard();
+  }));
 }
 $('#dwClose').addEventListener('click', closeGuard);
 $('#scrim').addEventListener('click', closeGuard);

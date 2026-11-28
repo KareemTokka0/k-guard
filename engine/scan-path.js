@@ -22,7 +22,7 @@ req.end(body);
 function open() {
   const url = `http://127.0.0.1:${PORT}/#t=${token}&p=scan`;
   const edge = ['C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe', 'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe'].find((p) => fs.existsSync(p));
-  const child = edge ? spawn(edge, [`--app=${url}`, '--window-size=1180,820'], { detached: true, stdio: 'ignore' }) : spawn('cmd.exe', ['/c', 'start', '', url], { detached: true, stdio: 'ignore', windowsHide: true });
+  const child = edge ? spawn(edge, [`--app=${url}`, '--window-size=1180,820', '--disable-features=Translate', '--lang=ar'], { detached: true, stdio: 'ignore' }) : spawn('cmd.exe', ['/c', 'start', '', url], { detached: true, stdio: 'ignore', windowsHide: true });
   child.unref();
   setTimeout(() => process.exit(0), 200);
 }
