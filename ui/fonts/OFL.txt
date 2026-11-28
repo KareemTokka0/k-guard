@@ -1,6 +1,11 @@
 IBM Plex Sans Arabic
 Copyright © 2017 IBM Corp. with Reserved Font Name "Plex"
 
+Changa
+Copyright 2011 The Changa Project Authors (https://github.com/etunni/Changa)
+
+Both fonts are used unmodified.
+
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at: https://openfontlicense.org
 
