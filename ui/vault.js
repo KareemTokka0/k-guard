@@ -143,9 +143,9 @@ async function netRefresh() {
     ['الجدار الناري الذكي', s && Date.now() - Date.parse(s.time) < 3 * 60000 ? 'on' : 'off', s ? `شاف ${s.seenPrograms} برنامج بيستخدم النت` : 'بيبدأ مع خدمة النظام'],
     ['برامج اتقتلت', s && s.kills ? 'part' : 'on', s ? `${s.kills} برنامج حاول يسرّب بيانات` : '-'],
     ['DNS بيفلتر المواقع', 'on', 'Quad9 مشفّر: بيمنع مواقع التصيد والبرامج الخبيثة']
-  ].map(([n, st, d]) => `<div class="layer"><span class="dot ${st}"></span><div><b>${esc(n)}</b><small>${esc(d)}</small></div></div>`).join('');
+  ].map(([n, st, d], i) => layerHTML(n, st, d, ['net', 'bolt', 'shield'][i])).join('');
   const bl = r.blocked || [];
-  $('#netBlocked').innerHTML = bl.length ? bl.map((b) => `<div class="finding danger"><span class="badge danger">النت مقفول</span><div><b>${esc((b.program || '').split('\\').pop())}</b><p class="path">${esc(b.program)}</p><p>${esc(b.description || '')}</p></div><div><button class="small" data-unblock="${esc(b.program)}">افتحله النت</button></div></div>`).join('') : '<div class="empty">مفيش برامج مقفول عليها النت.</div>';
+  $('#netBlocked').innerHTML = bl.length ? bl.map((b) => findingHTML({ sev: 'danger', icon: 'net', title: esc((b.program || '').split('\\').pop()) + ' <span class="badge danger">النت مقفول</span>', body: `<span class="path">${esc(b.program)}</span>${esc(b.description || '')}`, acts: `<button class="small ghost" data-unblock="${esc(b.program)}">افتحله النت</button>` })).join('') : `<div class="empty good">${ic('check')} مفيش برامج مقفول عليها النت.</div>`;
   $('#netBlocked').querySelectorAll('[data-unblock]').forEach((b) => b.addEventListener('click', async () => {
     if (!confirm('البرنامج ده اتقفل عليه النت لأنه عمل حاجة زي برامج السرقة:\n' + b.dataset.unblock + '\n\nافتحله النت بس لو إنت متأكد 100% إنه سليم.')) return;
     b.disabled = true; b.textContent = 'مستني موافقة ويندوز...';
@@ -154,7 +154,7 @@ async function netRefresh() {
   }));
   const p = r.programs || [];
   $('#netSeenCount').textContent = p.length ? `(${p.length})` : '';
-  $('#netSeen').innerHTML = p.map((x) => `<div class="ev"><span class="badge ${x.action ? 'danger' : x.signature === 'Valid' ? 'ok' : 'warn'}">${x.action ? 'اتمنع' : x.signature === 'Valid' ? 'موقّع' : 'مش موقّع'}</span><div><b>${esc(x.path.split('\\').pop())}</b>${x.signer ? ` <small class="muted">${esc(x.signer)}</small>` : ''}<div class="path">${esc(x.path)}</div><div class="why" dir="ltr">${esc((x.names || []).slice(0, 6).join(', '))}</div></div><span class="t">${when(x.last)}</span></div>`).join('') || '<div class="empty">لسه.</div>';
+  $('#netSeen').innerHTML = p.map((x) => { const s = x.action ? 'danger' : x.signature === 'Valid' ? 'ok' : 'warn'; return `<div class="ev ${s}"><span class="evic">${ic(x.action ? 'alert' : x.signature === 'Valid' ? 'check' : 'net')}</span><div><b>${esc(x.path.split('\\').pop())} <span class="badge ${s}">${x.action ? 'اتمنع' : x.signature === 'Valid' ? 'موقّع' : 'مش موقّع'}</span></b>${x.signer ? `<div class="why">${esc(x.signer)}</div>` : ''}<div class="path">${esc(x.path)}</div><div class="path">${esc((x.names || []).slice(0, 6).join(', '))}</div></div><span class="t">${when(x.last)}</span></div>`; }).join('') || '<div class="empty">لسه.</div>';
 }
 
 const SEC = { open: 'مفتوحة من غير باسورد', wep: 'WEP قديم جدًا', 'wpa-tkip': 'WPA/TKIP ضعيف', wpa2: 'WPA2 كويس', wpa3: 'WPA3 ممتاز', unknown: 'مش معروف' };
@@ -163,7 +163,7 @@ function lanRender(r) {
   const n = r.network || {};
   $('#lanInfo').innerHTML = n.gateway ? `<div class="card lan"><div><small>الشبكة</small><b>${esc(n.ssid || n.adapter || '')}</b></div><div><small>الأمان</small><b>${esc(SEC[n.wifiSecurity] || (n.media || 'كابل'))}</b></div><div><small>نوع الشبكة</small><b>${n.profile === 'Public' ? 'عامة (أأمن)' : n.profile === 'Private' ? 'خاصة' : esc(n.profile)}</b></div><div><small>الراوتر</small><b dir="ltr">${esc(n.gateway)}</b></div><div><small>DNS</small><b dir="ltr">${esc((n.dns || []).join(', '))}</b></div><div><small>آخر فحص</small><b>${when(r.time)}</b></div></div>` : '';
   const f = r.findings || [];
-  $('#lanFindings').innerHTML = f.map((x) => `<div class="finding ${x.severity}"><span class="badge ${x.severity}">${SEV[x.severity]}</span><div><b>${esc(x.title)}</b>${x.detail ? `<p style="white-space:pre-line">${esc(x.detail)}</p>` : ''}${x.fix && x.fix.ar && x.fix.by !== 'kguard' ? `<div class="fixnote">الحل: ${esc(x.fix.ar)}</div>` : ''}</div><div>${x.fix && x.fix.by === 'kguard' ? `<button class="small primary" data-lanfix="${esc(x.fix.action)}">صلّحها</button>` : ''}</div></div>`).join('');
+  $('#lanFindings').innerHTML = f.map((x) => findingHTML({ sev: x.severity, icon: 'net', title: esc(x.title), body: x.detail ? esc(x.detail) : '', note: x.fix && x.fix.ar && x.fix.by !== 'kguard' ? 'الحل: ' + esc(x.fix.ar) : '', acts: x.fix && x.fix.by === 'kguard' ? `<button class="small primary" data-lanfix="${esc(x.fix.action)}">صلّحها</button>` : '' })).join('');
   $('#lanFindings').querySelectorAll('[data-lanfix]').forEach((b) => b.addEventListener('click', async () => { b.disabled = true; const x = await act(b.dataset.lanfix).catch(() => ({})); toast(x.declined ? 'اتلغت' : 'اتصلحت'); }));
   const d = r.devices || [];
   $('#lanDevices').innerHTML = d.length ? `<h3>الأجهزة على الشبكة (${d.length})</h3><table class="tbl"><thead><tr><th>العنوان</th><th>الجهاز</th><th>MAC</th><th></th></tr></thead><tbody>${d.map((x) => `<tr class="${x.new ? 'newdev' : ''}"><td dir="ltr">${esc(x.ip)}</td><td>${x.isThisPc ? '<b>الجهاز ده</b>' : x.isGateway ? '<b>الراوتر</b>' : ''} ${esc(x.name || x.vendor || 'مش معروف')}</td><td dir="ltr" class="mono">${esc(x.mac)}</td><td>${x.new ? '<span class="badge warn">جديد</span>' : ''}</td></tr>`).join('')}</tbody></table>` : '';
@@ -186,8 +186,8 @@ function updRender(r) {
   $('#updCount').textContent = r.risky || '';
   if (!apps.length) { $('#updList').innerHTML = '<div class="empty">كل البرامج متحدّثة.</div>'; return; }
   const shown = updShowAll ? apps : apps.filter((a) => a.risky);
-  $('#updList').innerHTML = shown.map((a) => `<div class="finding ${a.risky ? 'warn' : 'info'}"><span class="badge ${a.risky ? 'warn' : 'info'}">${a.risky ? 'حدّثه' : 'تحديث'}</span><div><b>${esc(a.name)}</b><p dir="ltr" style="text-align:right">${esc(a.version)} → ${esc(a.available)}</p></div><div><button class="small ${a.risky ? 'primary' : ''}" data-upd="${esc(a.id)}">حدّث</button></div></div>`).join('') +
-    (apps.length > shown.length ? `<button id="updAll" class="small">اعرض كل البرامج (${apps.length})</button>` : '');
+  $('#updList').innerHTML = (shown.length ? shown.map((a) => findingHTML({ sev: a.risky ? 'warn' : 'info', icon: 'refresh', title: esc(a.name) + (a.risky ? ' <span class="badge warn">مهم</span>' : ''), body: `<span class="path">${esc(a.version)} → ${esc(a.available)}</span>`, acts: `<button class="small ${a.risky ? 'primary' : 'ghost'}" data-upd="${esc(a.id)}">حدّث</button>` })).join('') : `<div class="empty good">${ic('check')} مفيش تحديثات مهمة.</div>`) +
+    (apps.length > shown.length ? `<button id="updAll" class="small ghost">اعرض كل البرامج (${apps.length})</button>` : '');
   const all = $('#updAll'); if (all) all.addEventListener('click', () => { updShowAll = true; updRender(r); });
   $('#updList').querySelectorAll('[data-upd]').forEach((b) => b.addEventListener('click', async () => {
     const a = apps.find((x) => x.id === b.dataset.upd);

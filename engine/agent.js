@@ -20,6 +20,14 @@ const lanscan = require('./lib/lanscan');
 const firewall = require('./lib/firewall').createFirewall();
 const camguard = require('./lib/camguard').createCamGuard(new ps.Worker()); // own worker: ps.slow can be busy for minutes
 const updater = require('./lib/updater');
+const browsers = require('./lib/browsers');
+// Values of a registry key (data column of `reg query`), [] when the key or value is missing.
+function regValues(key, name) {
+  try {
+    const out = require('child_process').execFileSync('reg.exe', ['query', key].concat(name ? ['/v', name] : []), { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+    return out.split(/\r?\n/).map((l) => /^\s+\S+\s+REG_\w+\s+(.*)$/.exec(l)).filter(Boolean).map((m) => m[1].trim());
+  } catch { return []; }
+}
 const gamemodeLib = require('./lib/gamemode');
 const { createUsbGuard } = require('./lib/usbguard');
 const scanner = require('./lib/mpscan').createScanner({ worker: new ps.Worker(), log: record }); // own worker: scans block for hours
@@ -186,6 +194,26 @@ async function action(name, args = {}) {
       if (r.code === 0) record('settings', 'warn', { action: 'user-unblocked-net', path: file, reasons: [{ code: 'USER_UNBLOCKED', ar: 'إنت فتحت النت للبرنامج ده بموافقة ويندوز' }] });
       return { ok: r.code === 0, declined: r.declined };
     }
+    case 'browser-status': {
+      const shield = regValues('HKLM\\SOFTWARE\\Policies\\Google\\Chrome\\ExtensionInstallForcelist').some((v) => v.startsWith(browsers.UBOL_CHROME + ';'));
+      const lockdown = regValues('HKLM\\SOFTWARE\\Policies\\Google\\Chrome', 'PasswordManagerEnabled').some((v) => /^0x0$/i.test(v));
+      const extensions = browsers.listExtensions();
+      const shortcuts = await browsers.checkShortcuts(ps.urgent).catch(() => []);
+      const ublock = extensions.find((x) => x.id === browsers.UBOL_CHROME) || null;
+      return { shield, lockdown, ublockInstalled: !!ublock || shield, extensions: extensions.filter((x) => x.id !== browsers.UBOL_CHROME), shortcuts, time: new Date().toISOString() };
+    }
+    case 'browser-shield': {
+      const r = await runElevated('elevate', ['-Action', args.on === false ? 'BrowserShieldOff' : 'BrowserShield']);
+      if (r.code === 0) record('settings', 'info', { action: args.on === false ? 'browser-shield-off' : 'browser-shield-on' });
+      return { ok: r.code === 0, declined: r.declined };
+    }
+    case 'trust-extension': {
+      const id = String(args.id || '');
+      if (!/^[a-p]{32}$/.test(id)) throw new Error('bad-id');
+      const r = await runElevated('elevate', ['-Action', 'TrustExtension', '-File', id]);
+      if (r.code === 0) record('settings', 'warn', { action: 'user-trusted-extension', id, reasons: [{ code: 'USER_TRUST', ar: 'إنت قلت إن الإضافة دي بتاعتك (بموافقة مدير)' }] });
+      return { ok: r.code === 0, declined: r.declined };
+    }
     case 'game-mode': return gm.setManual(args.minutes);
     case 'game-auto': return gm.setAuto(args.on);
     case 'game-status': return gm.status();
@@ -244,7 +272,7 @@ function runElevated(script, args) {
 
 // ---------- dashboard ----------
 const UI = path.join(ROOT, 'ui');
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json' };
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json', '.ttf': 'font/ttf', '.txt': 'text/plain; charset=utf-8' };
 // What K Guard did in the last 7 days, for the home page: stops, checks, and one count per day for the chart.
 const STOP_ACTIONS = new Set(['killed', 'blocked', 'quarantined', 'kill+block', 'kill', 'block', 'removed', 'disabled', 'held-game-mode']);
 function weekStats() {
@@ -364,6 +392,8 @@ async function main() {
   gm.start();
   usb.start();
   registerExplorerMenu();
+  setTimeout(() => browserWatch().catch(() => {}), 90000);
+  setInterval(() => browserWatch().catch(() => {}), 30 * 60000);
   // Outdated programs: first check a few minutes after start, then twice a day (never in the middle of a game).
   setTimeout(() => whenFree(() => updater.check()), 4 * 60000);
   setInterval(() => whenFree(() => updater.check()), 12 * 3600 * 1000);
@@ -379,6 +409,23 @@ async function main() {
   process.on('SIGINT', () => shutdown('signal'));
   process.on('uncaughtException', (e) => record('engine', 'error', { message: 'uncaught: ' + e.stack }));
   process.on('unhandledRejection', (e) => record('engine', 'error', { message: 'unhandled: ' + (e && e.stack || e) }));
+}
+
+// Every half hour: a new extension from outside the store, or a browser shortcut changed to load one, is an alert.
+const seenBrowserIssues = new Set();
+async function browserWatch() {
+  const ext = browsers.listExtensions().filter((x) => x.severity === 'critical' || x.severity === 'danger');
+  const lnk = await browsers.checkShortcuts(ps.urgent).catch(() => []);
+  for (const x of ext) {
+    const k = 'ext:' + x.browser + x.profile + x.id; if (seenBrowserIssues.has(k)) continue; seenBrowserIssues.add(k);
+    record('browser', x.severity, { action: 'extension', name: x.name, id: x.id, browserName: x.browserName, path: x.path, reasons: x.reasons.map((r) => ({ code: r.code, ar: r.ar })) });
+    if (x.severity === 'critical') bus.emit('alert', { kind: 'browser', title: `إضافة خطر في ${x.browserName}: ${x.name}`, body: x.reasons[0].ar + '. افتح K Guard، صفحة المتصفح.' });
+  }
+  for (const s of lnk) {
+    const k = 'lnk:' + s.file + s.args; if (seenBrowserIssues.has(k)) continue; seenBrowserIssues.add(k);
+    record('browser', 'critical', { action: 'shortcut', file: s.file, args: s.args, reasons: [{ code: 'BROWSER_SHORTCUT_HIJACK', ar: s.ar }] });
+    bus.emit('alert', { kind: 'browser', title: 'اختصار المتصفح اتلعب فيه', body: s.ar });
+  }
 }
 
 // "افحص بـ K Guard" in Explorer's right-click menu (files, folders, drives). Per user (HKCU), only for the

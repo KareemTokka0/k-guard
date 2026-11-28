@@ -18,7 +18,26 @@ const UI = path.join(__dirname, '..', 'ui');
 const PORT = Number(process.env.KG_PREVIEW_PORT || 17670);
 let lastLan = null;
 const blocked = [{ name: 'K Guard block: stealer.exe', program: 'C:\\Users\\demo\\AppData\\Roaming\\x\\stealer.exe', description: 'EXFIL_DOMAIN: api.telegram.org', enabled: 'True' }];
-const fakeStatus = { version: '0.2.0-preview', started: new Date().toISOString(), mode: 'strict', procMode: 'trace', alerts: 0, trusted: 0, systemService: { alive: true }, hardened: true, lastScan: { time: new Date().toISOString(), score: 92, findings: [] }, quarantine: [], watching: ['C:\\Users\\demo\\Downloads'], protectFolders: [] };
+const ago = (m) => new Date(Date.now() - m * 60000).toISOString();
+const FINDINGS = { none: [], some: [
+  { id: 'vuln-winrar', severity: 'danger', title: 'WinRAR نسخة 7.1.0 فيها ثغرة', detail: 'ثغرة CVE-2025-8088 بتخلي ملف rar يحط برنامج في فولدر التشغيل التلقائي، ومستغلة فعلًا في هجمات.', fix: { by: 'user', ar: 'حدّث WinRAR من صفحة الحماية' } },
+  { id: 'chrome-pw', severity: 'warn', title: '132 باسورد محفوظين في كروم', detail: 'برامج السرقة بتسحبهم في ثواني.', fix: { by: 'user', ar: 'انقلهم لـ K Vault' } },
+  { id: 'cracked-kept', severity: 'info', title: '5 ألعاب مكركة إنت قررت تسيبها', detail: 'K Guard بيراقبها كل مرة تشتغل.' }] };
+const fakeStatus = { version: '0.3.0-preview', started: new Date().toISOString(), mode: 'strict', procMode: 'trace', alerts: 3, trusted: 0, systemService: { alive: true }, hardened: true, lastScan: { time: ago(40), score: 84, findings: FINDINGS[process.env.KG_PREVIEW_FINDINGS || 'some'] || [] }, quarantine: [{ id: 'q1', name: 'Setup.exe', original: 'C:\\Users\\demo\\Downloads\\GTA-Crack\\Setup.exe', reason: 'archive:CRACK_SETUP', time: ago(3000) }], watching: ['C:\\Users\\demo\\Downloads', 'C:\\Users\\demo\\Desktop'], protectFolders: ['D:\\P R O'], gameMode: { active: false, auto: true, detected: false, app: null, since: null, manualUntil: null, held: 0 }, scan: null, usb: [] };
+const EVENTS = [
+  { time: ago(2), type: 'usb', severity: 'critical', action: 'inserted', drive: 'E:\\', label: 'KINGSTON', findings: 3, reasons: [{ ar: 'اختصار (Work.lnk) مكان فولدر حقيقي متخبي بنفس الاسم: ده فيروس الاختصارات' }] },
+  { time: ago(15), type: 'network', severity: 'critical', action: 'kill+block', process: 'C:\\Users\\demo\\AppData\\Roaming\\x\\stealer.exe', reasons: [{ ar: 'البرنامج ده (stealer.exe) حاول يبعت بيانات لبوت تليجرام' }] },
+  { time: ago(55), type: 'download', severity: 'info', action: 'checked', name: 'fonts.zip', file: 'C:\\Users\\demo\\Downloads\\fonts.zip' },
+  { time: ago(120), type: 'scan', severity: 'info', action: 'defender-done', scan: 'quick', status: 'done', threats: 0, minutes: 7 },
+  { time: ago(300), type: 'credential', severity: 'critical', action: 'killed', process: 'C:\\Users\\demo\\AppData\\Local\\Temp\\a\\loader.exe', reasons: [{ ar: 'برنامج غير المتصفح (loader.exe) حاول يقرا ملف الباسوردات بتاع المتصفح' }] },
+  { time: ago(600), type: 'engine', severity: 'info', message: 'game mode off', minutes: 95 }
+];
+const USB = [{ drive: 'E:\\', label: 'KINGSTON', size: 31914983424, fs: 'FAT32', verdict: 'critical', defender: 'clean', threats: [], findings: [
+  { code: 'USB_SHORTCUT_WORM', severity: 'critical', ar: 'اختصار (Work.lnk) مكان فولدر حقيقي متخبي بنفس الاسم: ده فيروس الاختصارات. لو فتحته الفيروس هيشتغل الأول' },
+  { code: 'USB_SCRIPT', severity: 'critical', ar: 'سكريبت (x.vbs) متخبي في أول الفلاشة. ده مكان فيروس الاختصارات المعتاد' },
+  { code: 'USB_HIDDEN_DATA', severity: 'warn', ar: '1 فولدر بتوعك اتخبوا (Work). التنضيف هيرجّعهم ظاهرين زي ما كانوا' }], clean: { quarantine: [], unhide: [] } }];
+let scanSim = null;
+const scanView = () => scanSim && { ...scanSim, seconds: Math.round((Date.now() - scanSim.t0) / 1000) };
 
 async function action(name, a = {}) {
   switch (name) {
@@ -44,6 +63,16 @@ async function action(name, a = {}) {
     case 'updates': return updater.last();
     case 'updates-check': return updater.check();
     case 'update-app': return { ok: false, code: 'preview' }; // never installs anything from the preview
+    case 'browser-status': { const b = require(path.join(LIB, 'browsers')); const ext = b.listExtensions(); return { shield: false, lockdown: false, extensions: ext.filter((x) => x.id !== b.UBOL_CHROME), shortcuts: [], time: new Date().toISOString() }; }
+    case 'browser-shield': case 'trust-extension': return { ok: false, declined: true }; // the preview never changes policies
+    case 'stats': return { stops: 4, checks: 37, downloads: 37, usb: 2, scans: 5, network: 1, days: Array.from({ length: 7 }, (_, i) => ({ date: new Date(Date.now() - (6 - i) * 86400000).toISOString().slice(0, 10), checks: [3, 8, 2, 6, 9, 4, 5][i], stops: [0, 1, 0, 0, 2, 0, 1][i] })) };
+    case 'mp-info': return { sigAge: 0, quickAge: 0, fullAge: 22, rtp: true };
+    case 'mp-scan': scanSim = { type: a.type, path: a.type === 'custom' ? a.path : null, t0: Date.now(), status: 'running', threats: [] }; fakeStatus.scan = { type: a.type }; setTimeout(() => { fakeStatus.scan = null; scanSim.ended = new Date().toISOString(); scanSim.status = 'done'; }, 12000); return { started: true, queued: [] };
+    case 'mp-status': { const v = scanView(); return v && v.status === 'running' ? { running: v, queued: [], last: null } : { running: null, queued: [], last: v ? { ...v, ended: v.ended } : null }; }
+    case 'usb-list': return USB;
+    case 'usb-clean': USB[0].verdict = 'ok'; USB[0].findings = []; return { ok: true, quarantined: ['Work.lnk', 'x.vbs'], unhidden: ['E:\\Work'] };
+    case 'game-mode': fakeStatus.gameMode = { ...fakeStatus.gameMode, active: !!Number(a.minutes), manualUntil: Number(a.minutes) ? Date.now() + a.minutes * 60000 : null }; return fakeStatus.gameMode;
+    case 'game-auto': fakeStatus.gameMode.auto = !!a.on; return fakeStatus.gameMode;
     default: return { ok: true };
   }
 }
@@ -54,7 +83,7 @@ http.createServer(async (req, res) => {
   if (url.pathname.startsWith('/api/')) {
     try {
       if (url.pathname === '/api/status') return send(200, fakeStatus);
-      if (url.pathname === '/api/events') return send(200, []);
+      if (url.pathname === '/api/events') return send(200, EVENTS);
       let body = ''; for await (const c of req) body += c;
       const { name, args } = JSON.parse(body || '{}');
       return send(200, await action(name, args));
@@ -62,5 +91,5 @@ http.createServer(async (req, res) => {
   }
   const file = path.normalize(path.join(UI, url.pathname === '/' ? 'index.html' : url.pathname));
   if (!file.startsWith(UI)) return send(403, 'no', 'text/plain');
-  fs.readFile(file, (err, d) => err ? send(404, 'nf', 'text/plain') : send(200, d, { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' }[path.extname(file)] || 'application/octet-stream'));
+  fs.readFile(file, (err, d) => err ? send(404, 'nf', 'text/plain') : send(200, d, { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.ttf': 'font/ttf', '.txt': 'text/plain; charset=utf-8' }[path.extname(file)] || 'application/octet-stream'));
 }).listen(PORT, '127.0.0.1', () => console.log(`preview on http://127.0.0.1:${PORT}/#t=preview  data ${process.env.KG_DATA}`));
