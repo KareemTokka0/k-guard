@@ -53,7 +53,9 @@ if ($missing.Count -or -not $nodeSig -or $nodeSig.Status -ne 'Valid' -or $nodeSi
 # ---------- stop a running copy ----------
 # (Windows PowerShell 5.1 turns a native command's redirected stderr into a terminating error under 'Stop', and
 # schtasks writes to stderr when the task does not exist yet, so run it with 'Continue'.)
-& { $ErrorActionPreference = 'Continue'; foreach ($t in 'Agent', 'System') { schtasks /End /TN "K Guard\$t" 2>$null | Out-Null } }
+# Disable first: the System task restarts on failure, so a killed service came straight back up running the OLD files
+# before the copy below (seen 28 Nov: 0.4.0 installed, service still 0.3.0). Registration later re-enables both.
+& { $ErrorActionPreference = 'Continue'; foreach ($t in 'Agent', 'System') { schtasks /Change /TN "K Guard\$t" /DISABLE 2>$null | Out-Null; schtasks /End /TN "K Guard\$t" 2>$null | Out-Null } }
 Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.ExecutablePath -like "$dest\*" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 Start-Sleep -Milliseconds 800
 
