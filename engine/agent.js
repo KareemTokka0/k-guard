@@ -477,7 +477,9 @@ function openDashboard(page) {
     c.unref();
   };
   if (!fs.existsSync(path.join(ROOT, 'bin', 'webview2', 'Microsoft.Web.WebView2.WinForms.dll'))) return edgeFallback();
-  const w = spawn(ps.PS, ['-STA', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', path.join(ROOT, 'engine', 'ps', 'window.ps1'), '-Url', url], { detached: true, stdio: 'ignore', windowsHide: true });
+  // Not "detached": a PowerShell started with no console exits at once without a word (tested). The long-running
+  // agent opens the window; a second agent only asks it to (see main).
+  const w = spawn(ps.PS, ['-STA', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(ROOT, 'engine', 'ps', 'window.ps1'), '-Url', url], { stdio: 'ignore', windowsHide: true });
   procguard.addOwnPid(w.pid);
   w.on('exit', (code) => { if (code === 3 || code === 1) edgeFallback(); });
   w.unref();
@@ -525,7 +527,14 @@ async function main() {
   if (!alive) alive = await new Promise((res) => { const s = require('net').connect(PORT, '127.0.0.1'); const t = setTimeout(() => { s.destroy(); res(false); }, 800); s.on('connect', () => { clearTimeout(t); s.destroy(); res(true); }); s.on('error', () => { clearTimeout(t); res(false); }); });
   if (alive && !process.argv.includes('--force')) {
     console.log('K Guard agent already running', other);
-    if (process.argv.includes('--open')) openDashboard();
+    // Ask the running agent to show its window (it owns the window process; this one is about to exit).
+    if (process.argv.includes('--open')) {
+      await new Promise((res) => {
+        const body = JSON.stringify({ name: 'open-window', args: {} });
+        const rq = http.request({ host: '127.0.0.1', port: PORT, path: '/api/action', method: 'POST', headers: { 'Content-Type': 'application/json', 'x-kg-token': TOKEN, 'Content-Length': Buffer.byteLength(body) } }, (r) => { r.resume(); r.on('end', res); });
+        rq.on('error', () => { openDashboard(); res(); }); rq.setTimeout(4000, () => { rq.destroy(); res(); }); rq.end(body);
+      });
+    }
     setTimeout(() => process.exit(0), 500);
     return;
   }
