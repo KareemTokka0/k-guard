@@ -57,6 +57,8 @@ if ($missing.Count -or -not $nodeSig -or $nodeSig.Status -ne 'Valid' -or $nodeSi
 # before the copy below (seen 28 Nov: 0.4.0 installed, service still 0.3.0). Registration later re-enables both.
 & { $ErrorActionPreference = 'Continue'; foreach ($t in 'Agent', 'System') { schtasks /Change /TN "K Guard\$t" /DISABLE 2>$null | Out-Null; schtasks /End /TN "K Guard\$t" 2>$null | Out-Null } }
 Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.ExecutablePath -like "$dest\*" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+# Tray icons and PowerShell workers of the old agent (they close by themselves, but not always at once).
+Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -like "*$dest\engine\ps\*" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 Start-Sleep -Milliseconds 800
 
 # ---------- 1. files ----------

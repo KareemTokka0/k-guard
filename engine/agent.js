@@ -485,7 +485,18 @@ async function main() {
   // One agent per user.
   const lock = path.join(DATA_DIR, 'agent.pid');
   const other = Number((() => { try { return fs.readFileSync(lock, 'utf8'); } catch { return 0; } })());
-  if (other && other !== process.pid) { try { process.kill(other, 0); if (!process.argv.includes('--force')) { console.log('K Guard agent already running', other); if (process.argv.includes('--open')) openDashboard(); return; } } catch { } }
+  // One agent only. The one started by the sign-in task may not answer process.kill(pid, 0) (Windows says EPERM),
+  // which used to look like "dead", so the Start menu shortcut / "--open" started a second full agent with a second
+  // tray icon, double guards and double notifications. EPERM means alive, and the dashboard port is a second check.
+  let alive = false;
+  if (other && other !== process.pid) { try { process.kill(other, 0); alive = true; } catch (e) { alive = e.code === 'EPERM'; } }
+  if (!alive) alive = await new Promise((res) => { const s = require('net').connect(PORT, '127.0.0.1'); const t = setTimeout(() => { s.destroy(); res(false); }, 800); s.on('connect', () => { clearTimeout(t); s.destroy(); res(true); }); s.on('error', () => { clearTimeout(t); res(false); }); });
+  if (alive && !process.argv.includes('--force')) {
+    console.log('K Guard agent already running', other);
+    if (process.argv.includes('--open')) openDashboard();
+    setTimeout(() => process.exit(0), 500);
+    return;
+  }
   fs.writeFileSync(lock, String(process.pid));
 
   record('engine', 'info', { message: 'K Guard agent started', version: VERSION, mode: settings.mode, pid: process.pid });
