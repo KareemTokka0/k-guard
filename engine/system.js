@@ -175,7 +175,8 @@ async function plantCanaries(reason) {
   if (!inst.userHome) return;
   restoringUntil = Date.now() + 60000;
   try {
-    const files = [];
+    const files = []; const todo = [];
+    const before = new Set(arr(readJson(CANARY_LIST, [])).map(lower));
     for (const f of canaryPaths(inst)) {
       try {
         let same = false; try { same = fs.readFileSync(f, 'utf8') === CANARY_BODY; } catch { }
@@ -185,10 +186,16 @@ async function plantCanaries(reason) {
           else fs.writeFileSync(f, CANARY_BODY);
         }
         files.push(f);
+        // Only new or rewritten decoys need the audit rule again. Re-running canaries.ps1 on armed ones made
+        // Controlled Folder Access block powershell.exe in D:\P R O every 30 minutes, each time with a Defender toast.
+        if (!same || !before.has(lower(f))) todo.push(f);
       } catch { }
     }
-    const r = await runPs(['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'ps', 'canaries.ps1'), '-Files', files.join('|')], 120000);
-    let armed = []; try { armed = arr(JSON.parse(String(r.stdout || '').trim() || '[]')); } catch { }
+    let armed = files.filter((f) => !todo.includes(f));
+    if (todo.length) {
+      const r = await runPs(['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'ps', 'canaries.ps1'), '-Files', todo.join('|')], 120000);
+      try { armed = armed.concat(arr(JSON.parse(String(r.stdout || '').trim() || '[]'))); } catch { }
+    }
     writeJson(CANARY_LIST, armed);
     loadCanaries();
     if (reason !== 'periodic' || armed.length !== files.length) log('engine', armed.length === files.length ? 'info' : 'warn', { message: 'ransomware bait planted', count: armed.length, wanted: files.length, reason });

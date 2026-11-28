@@ -26,6 +26,8 @@ const OWN = [lower(ROOT).replace(/\\?$/, '\\'), 'c:\\program files\\k guard\\'];
 const TRUSTED_SIGNERS = new Set(arr(CONF.trustedSigners));
 const RUNTIMES = new Set(arr(CONF.runtimes).map(lower));
 const LOLBINS = new Set(arr(CONF.windowsLolbins).map(lower));
+// Public DNS / DoH servers (normalised form): connections to them carry no cached name.
+const RESOLVERS = new Set(['9.9.9.9', '149.112.112.112', '1.1.1.1', '1.0.0.1', '8.8.8.8', '8.8.4.4', '9.9.9.11', '149.112.112.11', '208.67.222.222', '208.67.220.220']);
 const RAW = Object.assign({ ignorePorts: [], p2pThreshold: 6, confirmMs: 5000, warmupMs: 60000, minDnsEntries: 5, minNamedRatio: 0.2 }, CONF.rawIp || {});
 
 // host -> group. A host matches itself and every sub-domain (cdn.discordapp.com -> discordapp.com).
@@ -126,6 +128,7 @@ function createNetGuard({ worker, log, firewall, now, options } = {}) {
   const decided = new Map(); // lower(path)|ip -> decision
   const pending = new Map(); // lower(path)|ip -> first time seen (raw-IP rule waits for a second look)
   const rawByPath = new Map(); // lower(path) -> Map(ip -> last seen) for the P2P check
+  const firstSeen = new Map(); // pid|ip -> first tick time (0 = already open when the guard started)
   const seen = Object.assign({ programs: {} }, readJson(SEEN_FILE, {}));
   if (!seen.programs || typeof seen.programs !== 'object') seen.programs = {};
   let seenDirty = false; let seenWritten = 0;
@@ -318,9 +321,13 @@ function createNetGuard({ worker, log, firewall, now, options } = {}) {
       if (undecided.some((it) => !dns.has(it.ip)) && clock() - dnsAt > 3000) await refreshDns();
       // DNS health: if the cache is empty or most named-looking traffic has no name (cache unreadable, DoH), the
       // raw-IP rule would fire on everything, so it is switched off until the cache looks normal again.
+      // Only connections opened after the guard started count: older ones (and every one opened before the
+      // installer cleared the cache) can never have a cached name. DNS servers themselves (DoH) are raw IPs by design.
+      for (const k of firstSeen.keys()) if (!items.has(k)) firstSeen.delete(k);
       let pub = 0; let named = 0;
-      for (const it of items.values()) {
-        if (!it.path) continue;
+      for (const [k, it] of items) {
+        if (!firstSeen.has(k)) firstSeen.set(k, st.ticks === 1 ? 0 : clock());
+        if (!it.path || !firstSeen.get(k) || RESOLVERS.has(it.ip)) continue;
         const n = lower(path.win32.basename(it.path));
         if (BROWSERS.has(n)) continue;
         pub++; if (dns.has(it.ip)) named++;
