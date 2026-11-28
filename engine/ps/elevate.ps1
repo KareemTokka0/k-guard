@@ -79,6 +79,29 @@ try {
       Write-Audit ([ordered]@{ kind = 'exception-remove'; id = $File })
     }
     ConvertTo-Json @($list) -Depth 3 | Set-Content -LiteralPath $ef -Encoding UTF8
+  } elseif ($Action -eq 'AddProtectedFolder' -or $Action -eq 'RemoveProtectedFolder') {
+    # Ransomware protection for one more folder: Controlled Folder Access + K Guard's decoy files there.
+    # The list K Guard keeps (and re-applies) is install.json in the admin-only data folder.
+    $dir = [IO.Path]::GetFullPath($File).TrimEnd('\')
+    $inst = Join-Path $DataDir 'install.json'
+    $cfg = if (Test-Path -LiteralPath $inst) { Get-Content -LiteralPath $inst -Raw -Encoding UTF8 | ConvertFrom-Json } else { [pscustomobject]@{} }
+    $cur = @($cfg.protectFolders | ForEach-Object { $_ } | Where-Object { $_ })
+    if ($Action -eq 'AddProtectedFolder') {
+      if (-not (Test-Path -LiteralPath $dir -PathType Container)) { throw 'folder not found' }
+      if ($dir -match '^[A-Za-z]:$') { throw 'refused: a whole drive' }
+      if ($dir -like ($env:windir + '*') -or $dir -like ($env:ProgramFiles + '*') -or $dir -like (${env:ProgramFiles(x86)} + '*') -or $dir -like ($env:ProgramData + '*')) { throw 'refused: system folder' }
+      Add-MpPreference -ControlledFolderAccessProtectedFolders $dir
+      if (-not ($cur | Where-Object { $_ -eq $dir })) { $cur += $dir }
+      Step 'protect' 'ok' $dir
+      Write-Audit ([ordered]@{ kind = 'protect-folder-add'; folder = $dir })
+    } else {
+      Remove-MpPreference -ControlledFolderAccessProtectedFolders $dir -ErrorAction SilentlyContinue
+      $cur = @($cur | Where-Object { $_ -ne $dir })
+      Step 'protect' 'ok' "removed $dir"
+      Write-Audit ([ordered]@{ kind = 'protect-folder-remove'; folder = $dir })
+    }
+    $cfg | Add-Member -NotePropertyName protectFolders -NotePropertyValue @($cur) -Force
+    $cfg | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $inst -Encoding UTF8
   } elseif ($Action -eq 'RemoveDefenderAllow') {
     # Taking a program back out of ASR / Controlled Folder Access allow lists (strengthening, but Defender needs admin).
     if ($Kind -eq 'asr') { Remove-MpPreference -AttackSurfaceReductionOnlyExclusions $File }

@@ -228,6 +228,19 @@ async function action(name, args = {}) {
     }
     case 'uninstall-backups': return uninstaller.listBackups().map((b) => ({ id: b.dir, app: b.app && (b.app.name || b.app), time: b.created, count: b.count, restored: b.restored }));
     case 'uninstall-restore': return uninstaller.restore(String(args.id || ''), { runElevated });
+    case 'protect-folder-add': case 'protect-folder-remove': {
+      const dir = String(args.folder || '').trim().replace(/^"(.*)"$/, '$1').replace(/\\+$/, '');
+      if (!/^[a-z]:\\[^\r\n\0"]+$/i.test(dir)) throw new Error('bad-path');
+      const adding = name === 'protect-folder-add';
+      if (adding && !(fs.existsSync(dir) && fs.statSync(dir).isDirectory())) throw new Error('missing');
+      const r = await runElevated('elevate', ['-Action', adding ? 'AddProtectedFolder' : 'RemoveProtectedFolder', '-File', dir]);
+      const failed = r.report && (r.report.steps.find((s) => s.status === 'failed') || {}).detail;
+      if (r.code === 0) {
+        saveSettings({ protectFolders: protectedFolders() });
+        record('settings', adding ? 'info' : 'warn', { action: adding ? 'protect-folder-added' : 'protect-folder-removed', path: dir, reasons: adding ? [] : [{ code: 'USER_UNPROTECT', ar: `إنت شيلت الحماية من الفدية عن ${dir} (بموافقة مدير)` }] });
+      }
+      return { ok: r.code === 0, declined: r.declined, error: r.code !== 0 && !r.declined ? (/system folder|whole drive/.test(failed || '') ? 'system' : failed || 'failed') : null, folders: protectedFolders() };
+    }
     case 'settings-get': return pickSettings();
     case 'settings-set': return setSettings(args || {});
     case 'delete-quarantined': { if (!(await decide.confirmElevated())) return { ok: false, declined: true }; quarantine.remove(args.id); return { ok: true }; } // evidence: only with an admin's OK
@@ -401,7 +414,7 @@ function status() {
     lastScan: lastScan && { time: lastScan.time, score: lastScan.score, findings: lastScan.findings },
     quarantine: quarantine.list().slice(0, 100),
     watching: settings.watchDownloads,
-    protectFolders: settings.protectFolders || []
+    protectFolders: protectedFolders()
   };
 }
 const server = http.createServer(async (req, res) => {
@@ -434,7 +447,7 @@ const server = http.createServer(async (req, res) => {
 function openDashboard() {
   const url = `http://127.0.0.1:${PORT}/#t=${TOKEN}`;
   const edge = ['C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe', 'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe'].find((p) => fs.existsSync(p));
-  const child = edge ? spawn(edge, [`--app=${url}`, '--window-size=1180,820'], { detached: true, stdio: 'ignore' }) : spawn('cmd.exe', ['/c', 'start', '', url], { detached: true, stdio: 'ignore', windowsHide: true });
+  const child = edge ? spawn(edge, [`--app=${url}`, '--window-size=1180,820', '--disable-features=Translate', '--lang=ar'], { detached: true, stdio: 'ignore' }) : spawn('cmd.exe', ['/c', 'start', '', url], { detached: true, stdio: 'ignore', windowsHide: true });
   child.unref();
 }
 
@@ -540,6 +553,12 @@ function registerExplorerMenu() {
   }
 }
 
+// The ransomware-protected folders K Guard added, from the admin-only install.json (the user's settings.json copy
+// is only a mirror for display when that file cannot be read).
+function protectedFolders() {
+  const inst = readJson(path.join(path.dirname(SYS_EVENTS), 'install.json'), null);
+  return inst && Array.isArray(inst.protectFolders) ? inst.protectFolders.filter(Boolean) : (settings.protectFolders || []);
+}
 function defaultProtectFolders() {
   // Work folders worth protecting from ransomware, besides Windows' defaults (Documents, Pictures, Desktop...).
   return ['D:\\P R O'].filter((p) => fs.existsSync(p));
