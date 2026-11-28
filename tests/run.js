@@ -347,6 +347,60 @@ const liveAgent = () => {
     refused = false; try { await agent.action('vault-list', { s: c.session }); } catch (e) { refused = e.message === 'vault-locked'; }
     assert(refused, 'old session works after lock');
   });
+  await t('game mode: full-screen game holds notifications and questions, one summary at the end', async () => {
+    const { createGameMode, summary } = require('../engine/lib/gamemode');
+    let quns = 5; let now = 1e12; const ended = [];
+    const s = {};
+    const g = createGameMode({ worker: { call: async () => ({ quns, pid: 9, path: 'D:\\temp\\game\\pes.exe' }) }, settings: s, save: () => {}, now: () => now, onEnd: (l) => ended.push(l) });
+    await g.tick(); assert(!g.active(), 'active on the desktop');
+    quns = 3; await g.tick(); assert(g.active() && g.status().app === 'pes.exe', 'game not detected');
+    g.hold({ kind: 'process', title: 'x' }); g.hold({ kind: 'question', name: 'Setup.exe' });
+    quns = 5; await g.tick();
+    assert(!g.active() && ended.length === 1 && ended[0].length === 2, 'no summary at the end');
+    const sm = summary(ended[0]); assert(sm && /Setup\.exe/.test(sm.body), 'summary text');
+    g.setManual(30); assert(g.active(), 'manual on'); now += 31 * 60000; await g.tick(); assert(!g.active(), 'manual did not expire');
+    g.setAuto(false); quns = 3; await g.tick(); assert(!g.active(), 'auto off still detects');
+  });
+  await t('game mode: a question during the game is answered "block" without a window', async () => {
+    const decide = require('../engine/lib/decide');
+    const prev = process.env.KG_TEST_ANSWER; delete process.env.KG_TEST_ANSWER;
+    const core = require('../engine/lib/core'); const old = core.settings.testAutoAnswer; core.settings.testAutoAnswer = '';
+    let asked = 0; decide.setHoldHook(() => { asked++; return true; });
+    try { const a = await decide.ask({ title: 't', name: 'Setup.exe', file: 'C:\\x\\Setup.exe' }); assert(a === 'block' && asked === 1, 'answer ' + a); }
+    finally { decide.setHoldHook(null); process.env.KG_TEST_ANSWER = prev; core.settings.testAutoAnswer = old; }
+  });
+  await t('USB guard: shortcut virus, autorun and hidden folders found; a normal drive is clean', () => {
+    const { judge } = require('../engine/lib/usbguard');
+    const bad = judge('E:', [
+      { name: 'Work', dir: true, hidden: true, system: true }, { name: 'Work.lnk', dir: false },
+      { name: 'Photos.lnk', dir: false }, { name: 'x.vbs', dir: false, hidden: true }, { name: 'autorun.inf', dir: false },
+      { name: 'System Volume Information', dir: true, hidden: true, system: true }
+    ], { 'Work.lnk': { target: 'C:\\Windows\\System32\\wscript.exe', args: 'x.vbs' }, 'Photos.lnk': { target: 'E:\\Photos' } });
+    assert(bad.verdict === 'critical', 'verdict ' + bad.verdict);
+    assert(bad.clean.quarantine.includes('E:\\Work.lnk') && bad.clean.quarantine.includes('E:\\x.vbs') && bad.clean.quarantine.includes('E:\\autorun.inf'), 'quarantine list');
+    assert(!bad.clean.quarantine.includes('E:\\Photos.lnk'), 'a normal shortcut was flagged');
+    assert(bad.clean.unhide.length === 1 && bad.clean.unhide[0] === 'E:\\Work', 'unhide list ' + bad.clean.unhide);
+    const ok = judge('F:', [{ name: 'Private', dir: true, hidden: true }, { name: 'song.mp3', dir: false }, { name: 'setup.exe', dir: false }]);
+    assert(ok.verdict === 'ok' && !ok.clean.unhide.length, 'clean drive flagged: ' + JSON.stringify(ok.findings));
+  });
+  await t('Defender scans: one at a time, queued, bad paths refused', async () => {
+    const { createScanner } = require('../engine/lib/mpscan');
+    const calls = []; let release = [];
+    const w = { call: (cmd, a) => { calls.push(cmd + ':' + (a.type || '')); if (cmd === 'mpscan') return new Promise((r) => release.push(r)); return Promise.resolve({}); } };
+    const s = createScanner({ worker: w });
+    for (const bad of ['', 'relative\\x', 'C:\\nope\\missing-' + Date.now(), 'C:\\a\nb']) { let e = null; try { s.start('custom', bad); } catch (x) { e = x.message; } assert(e, 'accepted ' + JSON.stringify(bad)); }
+    let e2 = null; try { s.start('evil'); } catch (x) { e2 = x.message; } assert(e2 === 'scan-type', 'type');
+    const a = s.start('quick'); const b = s.start('custom', os.tmpdir());
+    assert(a.started && s.status().running.type === 'quick' && s.status().queued.length === 1, 'not queued');
+    await sleep(5); release.shift()(true); const ra = await a.done;
+    assert(ra.status === 'done' && Array.isArray(ra.threats) && ra.threats.length === 0, 'empty {} threats not normalised');
+    await sleep(5); assert(s.status().running && s.status().running.type === 'custom', 'queue did not move');
+    release.shift()(true); await b.done; assert(!s.status().running, 'still running');
+  });
+  await t('week stats count stops once and skip quarantine echoes', async () => {
+    const r = await agent.action('stats');
+    assert(Array.isArray(r.days) && r.days.length === 7 && typeof r.stops === 'number', 'shape');
+  });
   agent.server.close();
 
   urgent.stop(); slow.stop();

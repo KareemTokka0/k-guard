@@ -17,6 +17,12 @@ public static class KgNative {
   public const uint PROCESS_SUSPEND_RESUME = 0x0800;
   public static int Suspend(int pid) { IntPtr h = OpenProcess(PROCESS_SUSPEND_RESUME, false, pid); if (h == IntPtr.Zero) return -1; try { return NtSuspendProcess(h); } finally { CloseHandle(h); } }
   public static int Resume(int pid) { IntPtr h = OpenProcess(PROCESS_SUSPEND_RESUME, false, pid); if (h == IntPtr.Zero) return -1; try { return NtResumeProcess(h); } finally { CloseHandle(h); } }
+  // Game mode: Windows' own "is a full-screen app or game running" answer, and who owns the foreground window.
+  [DllImport("shell32.dll")] public static extern int SHQueryUserNotificationState(out int state);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
+  public static int Quns() { int s; return SHQueryUserNotificationState(out s) == 0 ? s : 0; }
+  public static uint ForegroundPid() { uint p = 0; IntPtr w = GetForegroundWindow(); if (w != IntPtr.Zero) GetWindowThreadProcessId(w, out p); return p; }
 }
 '@
 
@@ -213,6 +219,29 @@ function Invoke-Cmd($req) {
         }
       }
       $out
+    }
+    'focus' {
+      $fp = [int][KgNative]::ForegroundPid(); $fpath = $null
+      if ($fp -gt 4) { try { $fpath = (Get-Process -Id $fp -ErrorAction Stop).Path } catch { } }
+      @{ quns = [KgNative]::Quns(); pid = $fp; path = $fpath }
+    }
+    'removables' { @(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=2' -ErrorAction SilentlyContinue | Where-Object { $_.Size } | ForEach-Object { @{ drive = $_.DeviceID; label = $_.VolumeName; size = [string]$_.Size; free = [string]$_.FreeSpace; fs = $_.FileSystem; serial = $_.VolumeSerialNumber } }) }
+    'mpscan' {
+      # Blocks until Defender finishes (minutes for a quick scan, hours for a full one): run it on its own worker.
+      if ($a.type -eq 'custom') { Start-MpScan -ScanType CustomScan -ScanPath $a.path } elseif ($a.type -eq 'full') { Start-MpScan -ScanType FullScan } else { Start-MpScan -ScanType QuickScan }
+      $true
+    }
+    'mpthreats' {
+      $since = [datetime]::Parse($a.since).ToUniversalTime()
+      $names = @{}; foreach ($t in @(Get-MpThreat -ErrorAction SilentlyContinue)) { $names[[string]$t.ThreatID] = $t.ThreatName }
+      @(Get-MpThreatDetection -ErrorAction SilentlyContinue | Where-Object { $_.InitialDetectionTime.ToUniversalTime() -ge $since } | ForEach-Object { @{ threat = $names[[string]$_.ThreatID]; resources = @($_.Resources | ForEach-Object { [string]$_ }); done = [bool]$_.ActionSuccess; time = $_.InitialDetectionTime.ToUniversalTime().ToString('o') } })
+    }
+    'mpstatus' { $s = Get-MpComputerStatus; @{ quickAge = $s.QuickScanAge; fullAge = $s.FullScanAge; quickEnd = [string]$s.QuickScanEndTime; fullEnd = [string]$s.FullScanEndTime; sigAge = $s.AntivirusSignatureAge; sigVersion = $s.AntivirusSignatureVersion; rtp = $s.RealTimeProtectionEnabled } }
+    'dirattrs' { @(Get-ChildItem -LiteralPath $a.path -Force -ErrorAction SilentlyContinue | Select-Object -First 400 | ForEach-Object { @{ name = $_.Name; dir = $_.PSIsContainer; hidden = [bool]($_.Attributes -band [IO.FileAttributes]::Hidden); system = [bool]($_.Attributes -band [IO.FileAttributes]::System); size = $(if ($_.PSIsContainer) { 0 } else { $_.Length }) } }) }
+    'unhide' {
+      $done = @()
+      foreach ($p in @($a.paths)) { try { $i = Get-Item -LiteralPath $p -Force; $i.Attributes = $i.Attributes -band (-bnot ([IO.FileAttributes]::Hidden -bor [IO.FileAttributes]::System)); $done += $p } catch { } }
+      $done
     }
     'pidsByPath' { @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $a.path } | ForEach-Object { $_.Id }) }
     default { throw "unknown command $($req.cmd)" }
