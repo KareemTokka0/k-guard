@@ -397,6 +397,17 @@ const liveAgent = () => {
     await sleep(5); assert(s.status().running && s.status().running.type === 'custom', 'queue did not move');
     release.shift()(true); await b.done; assert(!s.status().running, 'still running');
   });
+  await t('password guard: Microsoft PC Manager (Store app) may read browser keys; fakes and script hosts may not', () => {
+    const { microsoftReader } = require('../engine/system');
+    const ms = { status: 'Valid', signer: 'Microsoft Corporation' };
+    const pcm = 'C:\\Program Files\\WindowsApps\\Microsoft.MicrosoftPCManager_3.23.3.0_x64__8wekyb3d8bbwe\\PCManager\\MSPCManager.exe';
+    assert(microsoftReader(pcm, ms), 'PC Manager killed');
+    assert(microsoftReader('C:\\Windows\\System32\\SearchProtocolHost.exe', ms), 'Windows component');
+    assert(!microsoftReader(pcm, { status: 'NotSigned' }), 'unsigned in WindowsApps');
+    assert(!microsoftReader('C:\\Program Files\\WindowsApps\\Evil.App_1.0_x64__abcdefghijklm\\x.exe', ms), 'other publisher folder');
+    assert(!microsoftReader('C:\\Users\\a\\AppData\\Local\\Temp\\MSPCManager.exe', ms), 'Microsoft-signed copy in Temp');
+    assert(!microsoftReader('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe', ms), 'script host');
+  });
   await t('browser: planted extension, data-selling extension, trusted one, hijacked shortcut', () => {
     const { judgeExtension, judgeShortcut } = require('../engine/lib/browsers');
     const base = { id: 'a'.repeat(32), name: 'x', permissions: [], hosts: [], fromStore: true, unpacked: false };

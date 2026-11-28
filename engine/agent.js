@@ -283,6 +283,7 @@ function weekStats() {
   const out = { stops: 0, checks: 0, downloads: 0, usb: 0, scans: 0, network: 0, days };
   for (const e of evs) {
     const t = Date.parse(e.time); if (!(now - t < 7 * day)) continue;
+    if (/KGuardSelfTest|kguard-sim/i.test(String(e.process || e.file || e.path || ''))) continue; // the installer's own self-test
     const d = days[idx.get(String(e.time).slice(0, 10))];
     // 'quarantine' events echo the guard's own event (download, file, usb), so they are not counted twice.
     const stop = e.type === 'quarantine' ? false

@@ -37,6 +37,14 @@ function log(type, severity, data) {
 
 // ---------- 1. credential guard ----------
 const recentKills = new Map();
+// Microsoft's own programs may read browser key files: Windows components in C:\Windows, and Microsoft's Store apps
+// (PC Manager, Edge helpers) in C:\Program Files\WindowsApps\Microsoft.*, a folder only Windows can write to.
+// Never a script host or copy tool, wherever it is.
+function microsoftReader(proc, sig) {
+  if (!sig || sig.status !== 'Valid' || !/^Microsoft/.test(sig.signer || '')) return false;
+  if (SCRIPT_HOSTS.has(lower(path.basename(proc)))) return false;
+  return /^c:\\windows\\/i.test(proc) || /^c:\\program files\\windowsapps\\microsoft\.[^\\]+_8wekyb3d8bbwe\\/i.test(proc);
+}
 async function onCredentialRead(d) {
   const obj = d.ObjectName || '';
   if (!CRED_FILES.some((r) => r.test(obj))) return;
@@ -54,7 +62,7 @@ async function onCredentialRead(d) {
   // A program signed by Microsoft running from Windows itself (backup, indexer) is allowed, but never a script
   // host or copy tool: "powershell Copy-Item ...\Login Data" is exactly what stealers do.
   let sig = null; try { sig = await urgent.call('sig', { path: proc }, 8000); } catch { }
-  if (sig && sig.status === 'Valid' && /^c:\\windows\\/i.test(proc) && /^Microsoft/.test(sig.signer || '') && !SCRIPT_HOSTS.has(name)) return;
+  if (microsoftReader(proc, sig)) return;
   recentKills.set(pid, Date.now());
   let killed = []; try { killed = arr(await urgent.call('kill', { pid, tree: true })); } catch { }
   killed = killed.map((k) => (k && typeof k === 'object' ? (k.pid || k.Id || k.ProcessId || JSON.stringify(k)) : k));
@@ -315,4 +323,4 @@ function main() {
 }
 
 if (require.main === module) main();
-module.exports = { onCredentialRead, onDefender, onCanaryTouch, CRED_FILES, log, _canaries: () => canaries, _setCanaries: (list) => { canaries = new Set(list.map(lower)); } };
+module.exports = { microsoftReader, onCredentialRead, onDefender, onCanaryTouch, CRED_FILES, log, _canaries: () => canaries, _setCanaries: (list) => { canaries = new Set(list.map(lower)); } };
