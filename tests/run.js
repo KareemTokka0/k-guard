@@ -431,6 +431,17 @@ const liveAgent = () => {
     assert(s.usbDefenderScan === false && s.updIgnore[0] === 'Google.Chrome', 'safe setting not saved');
     await agent.action('settings-set', { usbDefenderScan: true, updIgnore: [] });
   });
+  await t('junction in the path: quarantine refuses it (SYSTEM junction-swap guard)', async () => {
+    const core = require('../engine/lib/core');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kg-rp-')); const real = path.join(dir, 'real'); fs.mkdirSync(real);
+    fs.writeFileSync(path.join(real, 'x.exe'), 'x');
+    const link = path.join(dir, 'link'); fs.symlinkSync(real, link, 'junction');
+    assert(!core.hasReparse(path.join(real, 'x.exe')), 'plain path flagged');
+    assert(core.hasReparse(path.join(link, 'x.exe')), 'junction not seen');
+    const q = await require('../engine/lib/quarantine').put(path.join(link, 'x.exe'), 'test');
+    assert(q === null && fs.existsSync(path.join(real, 'x.exe')), 'moved a file through a junction');
+    fs.rmSync(link, { recursive: false, force: true }); fs.rmSync(dir, { recursive: true, force: true });
+  });
   await t('elevate.ps1 exceptions survive a round trip (PowerShell 5.1 JSON array nesting)', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kg-elev-'));
     const a = path.join(dir, 'app one.exe'); const b = path.join(dir, 'tool.exe'); fs.writeFileSync(a, 'a'); fs.writeFileSync(b, 'b');
@@ -456,6 +467,13 @@ const liveAgent = () => {
     assert(!microsoftReader('C:\\Program Files\\WindowsApps\\Evil.App_1.0_x64__abcdefghijklm\\x.exe', ms), 'other publisher folder');
     assert(!microsoftReader('C:\\Users\\a\\AppData\\Local\\Temp\\MSPCManager.exe', ms), 'Microsoft-signed copy in Temp');
     assert(!microsoftReader('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe', ms), 'script host');
+    const { browserHelper } = require('../engine/system');
+    const g = { status: 'Valid', signer: 'Google LLC' };
+    assert(browserHelper('C:\\Program Files\\Google\\Chrome\\Application\\158.0.8127.89\\Installer\\setup.exe', g), 'Chrome updater killed');
+    assert(browserHelper('C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\158.0\\identity_helper.exe', ms), 'Edge helper killed');
+    assert(!browserHelper('C:\\Users\\a\\AppData\\Local\\Temp\\setup.exe', g), 'Google-signed copy in Temp allowed');
+    assert(!browserHelper('C:\\Program Files\\Google\\Chrome\\Application\\x.exe', { status: 'NotSigned' }), 'unsigned in Chrome folder allowed');
+    assert(!browserHelper('C:\\Program Files\\Other\\tool.exe', g), 'Google-signed outside a browser folder allowed');
   });
   await t('browser: planted extension, data-selling extension, trusted one, hijacked shortcut', () => {
     const { judgeExtension, judgeShortcut } = require('../engine/lib/browsers');

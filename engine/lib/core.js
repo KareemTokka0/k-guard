@@ -7,7 +7,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { EventEmitter } = require('events');
 
-const VERSION = '0.3.0';
+const VERSION = '0.4.0';
 const ROOT = path.resolve(__dirname, '..', '..');
 const ENGINE = path.join(ROOT, 'engine');
 const DATA_DIR = process.env.KG_DATA || path.join(process.env.LOCALAPPDATA || os.homedir(), 'K Guard');
@@ -39,6 +39,17 @@ const DEFAULT_SETTINGS = {
   testAutoAnswer: process.env.KG_TEST_ANSWER || ''
 };
 
+// True when the file or any folder above it is a symbolic link or junction. Code running as SYSTEM inside folders
+// the user controls (quarantine, decoys) refuses such paths: swapping a folder for a junction at the right moment
+// would make SYSTEM move, overwrite or delete a file somewhere else.
+function hasReparse(p) {
+  let cur = path.resolve(String(p || ''));
+  for (let i = 0; i < 64; i++) {
+    try { if (fs.lstatSync(cur).isSymbolicLink()) return true; } catch (e) { if (e.code !== 'ENOENT') return true; }
+    const up = path.dirname(cur); if (up === cur) return false; cur = up;
+  }
+  return true;
+}
 function readJson(file, fallback) {
   // Windows PowerShell 5.1's Set-Content -Encoding UTF8 writes a BOM, which JSON.parse rejects.
   try { return JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')); } catch { return fallback; }
@@ -139,6 +150,6 @@ function sampleEntropy(file, size) {
 }
 
 module.exports = { POLICY, INSTALLED, policyMode, userMode: () => userMode,
-  VERSION, ROOT, ENGINE, DATA_DIR, QUARANTINE, EVENTS, threats, bus, settings, saveSettings, state, saveState,
+  VERSION, ROOT, ENGINE, DATA_DIR, QUARANTINE, EVENTS, threats, bus, settings, saveSettings, state, saveState, hasReparse,
   record, recentEvents, readJson, writeJson, lower, regexList, sha256File, entropyOf, sampleEntropy
 };

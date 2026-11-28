@@ -39,7 +39,9 @@ class Worker {
     this.start();
     const id = this.next++;
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { this.pending.delete(id); reject(new Error(`worker timeout: ${cmd}`)); }, timeoutMs);
+      // A call that never answers would block every later one (one PowerShell does one thing at a time), including
+      // the urgent suspend/kill: restart the worker instead of waiting behind it.
+      const timer = setTimeout(() => { this.pending.delete(id); reject(new Error(`worker timeout: ${cmd}`)); if (this.child) { try { this.child.kill(); } catch { } } }, timeoutMs);
       this.pending.set(id, { resolve, reject, timer });
       this.child.stdin.write(JSON.stringify({ id, cmd, args }) + '\n');
     });

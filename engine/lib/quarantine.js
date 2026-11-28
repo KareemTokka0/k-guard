@@ -3,11 +3,12 @@
 // where it came from, so it can never run by accident and can be put back only with administrator approval.
 const fs = require('fs');
 const path = require('path');
-const { QUARANTINE, record, sha256File, writeJson, readJson } = require('./core');
+const { QUARANTINE, record, sha256File, writeJson, readJson, hasReparse } = require('./core');
 
 async function put(file, reason) {
   try {
     if (!file || !fs.existsSync(file)) return null;
+    if (hasReparse(file)) { record('quarantine', 'warn', { action: 'refused-link', file }); return null; } // junction-swap guard (runs as SYSTEM too)
     const st = fs.statSync(file);
     if (!st.isFile()) return null;
     let sha = null; try { sha = await sha256File(file); } catch { }
