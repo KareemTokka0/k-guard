@@ -20,6 +20,13 @@ const lanscan = require('./lib/lanscan');
 const firewall = require('./lib/firewall').createFirewall();
 const camguard = require('./lib/camguard').createCamGuard(new ps.Worker()); // own worker: ps.slow can be busy for minutes
 const updater = require('./lib/updater');
+const gamemodeLib = require('./lib/gamemode');
+const { createUsbGuard } = require('./lib/usbguard');
+const scanner = require('./lib/mpscan').createScanner({ worker: new ps.Worker(), log: record }); // own worker: scans block for hours
+const gm = gamemodeLib.createGameMode({ worker: ps.urgent, settings, save: saveSettings, log: record, onEnd: (held) => { const s = gamemodeLib.summary(held); if (s) toastNow(s.title, s.body); } });
+const usb = createUsbGuard({ worker: ps.urgent, log: record, alert: (a) => bus.emit('alert', a), scanDrive: (root) => scanner.start('custom', root, 'usb').done.then((r) => r.threats) });
+// Waits while a game is in front (update checks and the check-up use CPU and disk).
+const whenFree = (fn) => { if (gm.active()) setTimeout(() => whenFree(fn), 10 * 60000); else fn().catch(() => {}); };
 
 const PORT = Number(process.env.KG_PORT || 17660);
 const TOKEN_FILE = path.join(DATA_DIR, 'dashboard-token.txt');
@@ -31,11 +38,14 @@ let procMode = null;
 let lastLan = readJson(path.join(DATA_DIR, 'last-lan-scan.json'), null);
 
 // ---------- alerts: Windows notifications for everything that needs attention ----------
+const toastNow = (title, body) => ps.urgent.call('toast', { title, body: String(body || '').slice(0, 220) }, 15000).catch(() => {});
 bus.on('alert', (a) => {
   state.alerts = (state.alerts || 0) + 1; core.saveState();
-  ps.urgent.call('toast', { title: a.title, body: String(a.body || '').slice(0, 220) }, 15000).catch(() => {});
+  if (gm.active()) return gm.hold({ kind: a.kind || 'alert', title: a.title, body: a.body });
+  toastNow(a.title, a.body);
 });
 decide.setSpawnHook((pid) => procguard.addOwnPid(pid));
+decide.setHoldHook((alert) => { if (!gm.active()) return false; gm.hold({ kind: 'question', title: alert.title, name: alert.name, file: alert.file }); return true; });
 
 // ---------- system service events (written by the SYSTEM task) ----------
 const SYS_TITLES = { credential: 'K Guard منع سرقة باسوردات', defender: 'Defender لقى برنامج خبيث', ransomware: 'K Guard وقّف برنامج فدية', network: 'K Guard قطع برنامج بيسرّب بيانات' };
@@ -176,6 +186,29 @@ async function action(name, args = {}) {
       if (r.code === 0) record('settings', 'warn', { action: 'user-unblocked-net', path: file, reasons: [{ code: 'USER_UNBLOCKED', ar: 'إنت فتحت النت للبرنامج ده بموافقة ويندوز' }] });
       return { ok: r.code === 0, declined: r.declined };
     }
+    case 'game-mode': return gm.setManual(args.minutes);
+    case 'game-auto': return gm.setAuto(args.on);
+    case 'game-status': return gm.status();
+    case 'mp-scan': {
+      const r = scanner.start(String(args.type || ''), args.path, 'dashboard');
+      if (r.done) r.done.then((x) => { if (x.threats.length) bus.emit('alert', { kind: 'defender', title: 'الفحص لقى برامج خبيثة', body: `${x.threats.length} حاجة: ${x.threats[0].threat || ''}` }); });
+      delete r.done; return r;
+    }
+    case 'mp-status': return scanner.status();
+    case 'mp-info': return ps.slow.call('mpstatus', {}, 30000);
+    case 'usb-list': return usb.results();
+    case 'usb-recheck': return usb.recheck(args.drive);
+    case 'usb-clean': {
+      const r = usb.get(args.drive);
+      if (!r) throw new Error('usb-missing');
+      const moved = [];
+      for (const f of r.clean.quarantine) { const q = await quarantine.put(f, 'usb:' + ((r.findings.find((x) => x.file === f) || {}).code || 'worm')); if (q) moved.push(q.name); }
+      let shown = []; if (r.clean.unhide.length) { try { const u = await ps.urgent.call('unhide', { paths: r.clean.unhide }, 30000); shown = Array.isArray(u) ? u : u ? [u] : []; } catch { } }
+      record('usb', 'info', { action: 'cleaned', drive: r.drive, quarantined: moved.length, unhidden: shown.length });
+      const after = await usb.recheck(r.drive);
+      return { ok: true, quarantined: moved, unhidden: shown, after };
+    }
+    case 'stats': return weekStats();
     case 'events': return recentEvents(args.limit || 200);
     case 'allow-blocked': {
       // Let one program that Windows blocked (ASR rule or protected folder) run, after UAC. Only a program that
@@ -212,8 +245,32 @@ function runElevated(script, args) {
 // ---------- dashboard ----------
 const UI = path.join(ROOT, 'ui');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json' };
+// What K Guard did in the last 7 days, for the home page: stops, checks, and one count per day for the chart.
+const STOP_ACTIONS = new Set(['killed', 'blocked', 'quarantined', 'kill+block', 'kill', 'block', 'removed', 'disabled', 'held-game-mode']);
+function weekStats() {
+  const evs = recentEvents(20000);
+  const now = Date.now(); const day = 86400000;
+  const days = Array.from({ length: 7 }, (_, i) => ({ date: new Date(now - (6 - i) * day).toISOString().slice(0, 10), stops: 0, checks: 0 }));
+  const idx = new Map(days.map((d, i) => [d.date, i]));
+  const out = { stops: 0, checks: 0, downloads: 0, usb: 0, scans: 0, network: 0, days };
+  for (const e of evs) {
+    const t = Date.parse(e.time); if (!(now - t < 7 * day)) continue;
+    const d = days[idx.get(String(e.time).slice(0, 10))];
+    // 'quarantine' events echo the guard's own event (download, file, usb), so they are not counted twice.
+    const stop = e.type === 'quarantine' ? false
+      : e.type === 'persistence' ? ['removed', 'quarantined', 'disabled'].includes(e.action)
+        : STOP_ACTIONS.has(e.action) && ['critical', 'danger', 'warn'].includes(e.severity);
+    if (stop) { out.stops++; if (d) d.stops++; }
+    if (e.type === 'download' && e.action === 'checked') { out.downloads++; out.checks++; if (d) d.checks++; }
+    if (e.type === 'usb' && e.action === 'inserted') out.usb++;
+    if (e.type === 'scan') { out.scans++; }
+    if (e.type === 'network') out.network++;
+  }
+  return out;
+}
 function status() {
   return {
+    gameMode: gm.status(), scan: scanner.status().running, usb: usb.results().map((r) => ({ drive: r.drive, label: r.label, verdict: r.verdict, defender: r.defender })),
     version: VERSION, started, mode: settings.mode, procMode, alerts: state.alerts || 0, trusted: state.trusted.length,
     systemService: (() => { try { const t = fs.readFileSync(path.join(path.dirname(SYS_EVENTS), 'system-heartbeat.txt'), 'utf8'); return { time: t.trim(), alive: Date.now() - Date.parse(t) < 3 * 60000 }; } catch { return { alive: false }; } })(),
     hardened: fs.existsSync(path.join(path.dirname(SYS_EVENTS), 'profile-applied.txt')),
@@ -281,7 +338,7 @@ function shutdown(why) {
   stopping = true;
   record('engine', 'info', { message: 'agent stopping', why });
   try { fs.rmSync(path.join(DATA_DIR, 'agent-heartbeat.json'), { force: true }); } catch { }
-  procguard.stop(); filewatch.stop(); camguard.stop(); vault.lock('agent-stop'); persist.stop(); ps.urgent.stop(); ps.slow.stop();
+  procguard.stop(); filewatch.stop(); camguard.stop(); gm.stop(); usb.stop(); vault.lock('agent-stop'); persist.stop(); ps.urgent.stop(); ps.slow.stop();
   if (tray) tray.kill();
   server.close();
   setTimeout(() => process.exit(0), 300);
@@ -304,21 +361,40 @@ async function main() {
   filewatch.start();
   persist.start().catch((e) => record('engine', 'error', { message: 'persist start: ' + e.message }));
   camguard.start();
-  // Outdated programs: first check a few minutes after start, then twice a day.
-  setTimeout(() => updater.check().catch(() => {}), 4 * 60000);
-  setInterval(() => updater.check().catch(() => {}), 12 * 3600 * 1000);
+  gm.start();
+  usb.start();
+  registerExplorerMenu();
+  // Outdated programs: first check a few minutes after start, then twice a day (never in the middle of a game).
+  setTimeout(() => whenFree(() => updater.check()), 4 * 60000);
+  setInterval(() => whenFree(() => updater.check()), 12 * 3600 * 1000);
   setInterval(tailSystemEvents, 2000);
   watchDefender();
   const beat = () => writeJson(path.join(DATA_DIR, 'agent-heartbeat.json'), { pid: process.pid, time: new Date().toISOString(), version: VERSION });
   beat(); setInterval(beat, 30000);
   setTimeout(() => action('scan').catch((e) => record('engine', 'error', { message: 'scan: ' + e.message })), 15000);
-  setInterval(() => action('scan').catch(() => {}), 6 * 3600 * 1000);
+  setInterval(() => whenFree(() => action('scan')), 6 * 3600 * 1000);
   server.listen(PORT, '127.0.0.1', () => { record('engine', 'info', { message: 'dashboard listening', port: PORT }); if (process.argv.includes('--open')) openDashboard(); });
   server.on('error', (e) => record('engine', 'error', { message: 'dashboard: ' + e.message }));
   startTray();
   process.on('SIGINT', () => shutdown('signal'));
   process.on('uncaughtException', (e) => record('engine', 'error', { message: 'uncaught: ' + e.stack }));
   process.on('unhandledRejection', (e) => record('engine', 'error', { message: 'unhandled: ' + (e && e.stack || e) }));
+}
+
+// "افحص بـ K Guard" in Explorer's right-click menu (files, folders, drives). Per user (HKCU), only for the
+// installed copy, and only pointing at Program Files (which the user cannot change).
+function registerExplorerMenu() {
+  if (!core.INSTALLED || process.env.KG_NO_MENU) return;
+  const node = path.join(ROOT, 'bin', 'node.exe'); const script = path.join(ROOT, 'engine', 'scan-path.js');
+  const icon = path.join(ROOT, 'ui', 'kguard.ico');
+  for (const cls of ['*', 'Directory', 'Drive']) {
+    const key = `HKCU\\Software\\Classes\\${cls}\\shell\\KGuardScan`;
+    const run = (args) => { const c = spawn('reg.exe', args, { windowsHide: true, stdio: 'ignore' }); c.on('error', () => {}); return new Promise((r) => c.on('exit', r)); };
+    run(['add', key, '/ve', '/d', 'افحص بـ K Guard', '/f'])
+      .then(() => fs.existsSync(icon) ? run(['add', key, '/v', 'Icon', '/d', icon, '/f']) : null)
+      .then(() => run(['add', key + '\\command', '/ve', '/d', `"${node}" "${script}" "%1"`, '/f']))
+      .catch(() => {});
+  }
 }
 
 function defaultProtectFolders() {

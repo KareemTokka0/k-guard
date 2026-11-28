@@ -25,6 +25,11 @@ async function pump() {
 async function askNow(alert) {
   const auto = settings.testAutoAnswer || process.env.KG_TEST_ANSWER;
   if (auto) { record('decision', 'info', { auto, title: alert.title, file: alert.file }); return auto; }
+  // Game mode: no window over the game. The safe answer is taken and the user hears about it when the game ends.
+  if (holdHook && holdHook(alert)) {
+    record('decision', 'warn', { action: 'held-game-mode', title: alert.title, file: alert.file, name: alert.name, reasons: [{ code: 'GAME_MODE', ar: `وانت بتلعب، K Guard منع ${alert.name || 'برنامج'} من غير ما يقاطعك. لو إنت اللي شغّلته شغّله تاني بعد اللعب` }] });
+    return 'block';
+  }
   const file = path.join(DATA_DIR, `alert-${Date.now()}.json`);
   fs.writeFileSync(file, JSON.stringify({
     title: alert.title, subtitle: alert.subtitle, name: alert.name, file: alert.file, severity: alert.severity,
@@ -65,4 +70,5 @@ function confirmElevated() {
   });
 }
 
-module.exports = { ask, confirmElevated, setSpawnHook: (fn) => { onSpawn = fn; } };
+let holdHook = null;
+module.exports = { ask, confirmElevated, setSpawnHook: (fn) => { onSpawn = fn; }, setHoldHook: (fn) => { holdHook = fn; } };
