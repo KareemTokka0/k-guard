@@ -10,7 +10,7 @@ function New-ShieldIcon {
   $g = [Drawing.Graphics]::FromImage($bmp)
   $g.SmoothingMode = 'AntiAlias'
   $pts = [Drawing.Point[]]@((New-Object Drawing.Point 16, 2), (New-Object Drawing.Point 29, 7), (New-Object Drawing.Point 27, 19), (New-Object Drawing.Point 16, 30), (New-Object Drawing.Point 5, 19), (New-Object Drawing.Point 3, 7))
-  $g.FillPolygon((New-Object Drawing.SolidBrush ([Drawing.Color]::FromArgb(255, 21, 101, 192))), $pts)
+  $g.FillPolygon((New-Object Drawing.SolidBrush ([Drawing.Color]::FromArgb(255, 0, 160, 120))), $pts)
   $font = New-Object Drawing.Font 'Segoe UI', 13, ([Drawing.FontStyle]::Bold), ([Drawing.GraphicsUnit]::Pixel)
   $sf = New-Object Drawing.StringFormat; $sf.Alignment = 'Center'; $sf.LineAlignment = 'Center'
   $g.DrawString('K', $font, [Drawing.Brushes]::White, (New-Object Drawing.RectangleF 3, 2, 26, 26), $sf)

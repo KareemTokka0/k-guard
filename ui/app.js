@@ -360,7 +360,13 @@ $('#gameBtn').addEventListener('click', () => gameToggle().catch(() => {}));
 $('#gameAuto').addEventListener('change', async () => { await act('game-auto', { on: $('#gameAuto').checked }); refresh(); });
 $$('[data-game]').forEach((b) => b.addEventListener('click', async () => { await act('game-mode', { minutes: Number(b.dataset.game) }); toast(Number(b.dataset.game) ? 'وضع الألعاب اشتغل' : 'وضع الألعاب اتقفل'); refresh(); }));
 $$('.mode').forEach((b) => b.addEventListener('click', () => pickMode(b.dataset.scan)));
-$('#scanGo').addEventListener('click', () => { if (scanMode === 'custom' && !$('#scanPath').value.trim()) { toast(SCAN_ERR['scan-path']); $('#scanPath').focus(); return; } startScan(scanMode, $('#scanPath').value); });
+$('#scanGo').addEventListener('click', async () => {
+  if (scanMode === 'custom' && !$('#scanPath').value.trim()) { const p = await pickPath('folder', 'اختار الفولدر اللي عاوز تفحصه'); if (!p) return; $('#scanPath').value = p; $('#scanPathShow').textContent = p; }
+  startScan(scanMode, $('#scanPath').value);
+});
+for (const [id, mode, title] of [['#pickScanFolder', 'folder', 'اختار الفولدر اللي عاوز تفحصه'], ['#pickScanFile', 'file', 'اختار الملف اللي عاوز تفحصه']]) {
+  $(id).addEventListener('click', async () => { const p = await pickPath(mode, title); if (p) { $('#scanPath').value = p; $('#scanPathShow').textContent = p; startScan('custom', p); } });
+}
 $('#brRefresh').addEventListener('click', brRefresh);
 $('#shieldBtn').addEventListener('click', async () => {
   const b = $('#shieldBtn'); b.disabled = true; b.textContent = 'مستني موافقة ويندوز...';

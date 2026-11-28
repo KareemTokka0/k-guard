@@ -24,20 +24,24 @@ const updater = require('./lib/updater');
 const browsers = require('./lib/browsers');
 const exceptions = require('./lib/exceptions');
 const uninstaller = require('./lib/uninstall');
+let picking = false;
 let unPrograms = []; const unScans = new Map(); // keyPath -> last leftover scan (clean only removes what it found)
 // Settings the dashboard may change without an administrator: only ones that make protection stronger or are
 // neutral. Turning a guard off or loosening it goes through elevate.ps1 (UAC) instead.
 const SAFE_SETTINGS = {
   gameModeAuto: 'bool', usbDefenderScan: 'bool', notifyInfo: 'bool', updatesAuto: 'bool',
-  updIgnore: 'list', extraScanFolders: 'list', watchDownloads: 'list'
+  updIgnore: 'list', extraScanFolders: 'list', watchDownloads: 'list',
+  // Choices from a fixed list (none of them loosens protection).
+  notifyLevel: ['all', 'critical'], scheduledScan: ['off', 'daily', 'weekly'], scanHour: [0, 2, 4, 9, 12, 14, 18, 21], decisionTimeout: [60, 120, 300]
 };
 function pickSettings() {
-  return { mode: settings.mode, decisionTimeout: settings.decisionTimeout, allowDelay: settings.allowDelay, quarantineCritical: settings.quarantineCritical !== false, removeMaliciousPersistence: settings.removeMaliciousPersistence !== false, gameModeAuto: settings.gameModeAuto !== false, usbDefenderScan: settings.usbDefenderScan !== false, updatesAuto: settings.updatesAuto !== false, updIgnore: settings.updIgnore || [], watchDownloads: settings.watchDownloads || [], extraScanFolders: settings.extraScanFolders || [], protectFolders: settings.protectFolders || [], keptCracked: settings.keptCracked || [] };
+  return { mode: settings.mode, decisionTimeout: settings.decisionTimeout, allowDelay: settings.allowDelay, quarantineCritical: settings.quarantineCritical !== false, removeMaliciousPersistence: settings.removeMaliciousPersistence !== false, gameModeAuto: settings.gameModeAuto !== false, usbDefenderScan: settings.usbDefenderScan !== false, updatesAuto: settings.updatesAuto !== false, updIgnore: settings.updIgnore || [], watchDownloads: settings.watchDownloads || [], extraScanFolders: settings.extraScanFolders || [], protectFolders: settings.protectFolders || [], keptCracked: settings.keptCracked || [], notifyLevel: settings.notifyLevel || 'all', scheduledScan: settings.scheduledScan || 'weekly', scanHour: settings.scanHour == null ? 14 : settings.scanHour, lastScheduledScan: state.lastScheduledScan || null };
 }
 function setSettings(patch) {
   const out = {};
   for (const [k, v] of Object.entries(patch)) {
     const t = SAFE_SETTINGS[k]; if (!t) throw new Error('setting-needs-admin:' + k);
+    if (Array.isArray(t)) { if (!t.includes(v)) throw new Error('bad-value:' + k); out[k] = v; continue; }
     if (t === 'bool') out[k] = !!v;
     else if (t === 'list') {
       const list = (Array.isArray(v) ? v : []).map((x) => String(x).trim()).filter(Boolean).slice(0, 50);
@@ -83,6 +87,8 @@ const toastNow = (title, body) => ps.urgent.call('toast', { title, body: String(
 bus.on('alert', (a) => {
   state.alerts = (state.alerts || 0) + 1; core.saveState();
   if (gm.active()) return gm.hold({ kind: a.kind || 'alert', title: a.title, body: a.body });
+  // "Dangerous only": an attack stopped, a password/data theft, malware found. Everything else stays in the log.
+  if (settings.notifyLevel === 'critical' && !['credential', 'ransomware', 'network', 'defender', 'usb', 'browser', 'privacy'].includes(a.kind)) return;
   toastNow(a.title, a.body);
 });
 decide.setSpawnHook((pid) => procguard.addOwnPid(pid));
@@ -241,6 +247,24 @@ async function action(name, args = {}) {
       }
       return { ok: r.code === 0, declined: r.declined, error: r.code !== 0 && !r.declined ? (/system folder|whole drive/.test(failed || '') ? 'system' : failed || 'failed') : null, folders: protectedFolders() };
     }
+    case 'pick': {
+      // Windows' own folder / file chooser; one at a time.
+      if (picking) return { busy: true };
+      picking = true;
+      try {
+        const mode = args.mode === 'file' ? 'file' : 'folder';
+        const title = String(args.title || 'K Guard').replace(/[\r\n"`$]/g, ' ').slice(0, 120);
+        const out = await new Promise((resolve) => {
+          const c = spawn(ps.PS, ['-STA', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', path.join(ROOT, 'engine', 'ps', 'pick.ps1'), '-Mode', mode, '-Title', title], { windowsHide: true });
+          procguard.addOwnPid(c.pid);
+          let s = ''; c.stdout.setEncoding('utf8'); c.stdout.on('data', (d) => { s += d; });
+          c.on('exit', () => resolve(s.trim())); c.on('error', () => resolve(''));
+        });
+        return { path: /^[a-z]:\\/i.test(out) ? out : null };
+      } finally { picking = false; }
+    }
+    case 'export-events': return { events: recentEvents(20000), exported: new Date().toISOString(), version: VERSION };
+    case 'open-window': openDashboard(args.page === 'scan' ? 'scan' : ''); return { ok: true };
     case 'settings-get': return pickSettings();
     case 'settings-set': return setSettings(args || {});
     case 'delete-quarantined': { if (!(await decide.confirmElevated())) return { ok: false, declined: true }; quarantine.remove(args.id); return { ok: true }; } // evidence: only with an admin's OK
@@ -444,11 +468,19 @@ const server = http.createServer(async (req, res) => {
   fs.readFile(file, (err, data) => err ? send(404, 'not found', 'text/plain') : send(200, data, TYPES[path.extname(file)] || 'application/octet-stream'));
 });
 
-function openDashboard() {
-  const url = `http://127.0.0.1:${PORT}/#t=${TOKEN}`;
-  const edge = ['C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe', 'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe'].find((p) => fs.existsSync(p));
-  const child = edge ? spawn(edge, [`--app=${url}`, '--window-size=1180,820', '--disable-features=Translate', '--lang=ar'], { detached: true, stdio: 'ignore' }) : spawn('cmd.exe', ['/c', 'start', '', url], { detached: true, stdio: 'ignore', windowsHide: true });
-  child.unref();
+// K Guard's own window (engine/ps/window.ps1, WebView2). Edge's app window only if WebView2 is missing (exit 3).
+function openDashboard(page) {
+  const url = `http://127.0.0.1:${PORT}/#t=${TOKEN}${page ? '&p=' + page : ''}`;
+  const edgeFallback = () => {
+    const edge = ['C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe', 'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe'].find((p) => fs.existsSync(p));
+    const c = edge ? spawn(edge, [`--app=${url}`, '--window-size=1180,820', '--disable-features=Translate', '--lang=ar'], { detached: true, stdio: 'ignore' }) : spawn('cmd.exe', ['/c', 'start', '', url], { detached: true, stdio: 'ignore', windowsHide: true });
+    c.unref();
+  };
+  if (!fs.existsSync(path.join(ROOT, 'bin', 'webview2', 'Microsoft.Web.WebView2.WinForms.dll'))) return edgeFallback();
+  const w = spawn(ps.PS, ['-STA', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', path.join(ROOT, 'engine', 'ps', 'window.ps1'), '-Url', url], { detached: true, stdio: 'ignore', windowsHide: true });
+  procguard.addOwnPid(w.pid);
+  w.on('exit', (code) => { if (code === 3 || code === 1) edgeFallback(); });
+  w.unref();
 }
 
 // ---------- tray icon ----------
@@ -523,6 +555,16 @@ async function main() {
   beat(); setInterval(beat, 30000);
   setTimeout(() => action('scan').catch((e) => record('engine', 'error', { message: 'scan: ' + e.message })), 15000);
   setInterval(() => whenFree(() => action('scan')), 6 * 3600 * 1000);
+  // Scheduled Defender quick scan (Settings): daily or weekly, at or after the chosen hour, never during a game.
+  setInterval(() => {
+    const mode = settings.scheduledScan || 'weekly'; if (mode === 'off') return;
+    const every = mode === 'daily' ? 86400000 : 7 * 86400000;
+    const last = Date.parse(state.lastScheduledScan || 0) || 0;
+    const hour = settings.scanHour == null ? 14 : settings.scanHour;
+    if (Date.now() - last < every - 3600000 || new Date().getHours() < hour || gm.active() || scanner.status().running) return;
+    state.lastScheduledScan = new Date().toISOString(); core.saveState();
+    try { scanner.start('quick', null, 'schedule'); } catch { }
+  }, 10 * 60000);
   server.listen(PORT, '127.0.0.1', () => { record('engine', 'info', { message: 'dashboard listening', port: PORT }); if (process.argv.includes('--open')) openDashboard(); });
   server.on('error', (e) => record('engine', 'error', { message: 'dashboard: ' + e.message }));
   startTray();

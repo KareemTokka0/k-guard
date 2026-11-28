@@ -121,7 +121,7 @@
         <div class="scan-body">
           <h2 id="scanTitle">فحص سريع</h2>
           <p class="muted" id="scanDesc">بيفحص الذاكرة وأماكن التشغيل التلقائي والفولدرات اللي برامج السرقة بتستخدمها.</p>
-          <div class="pathrow" id="pathRow" hidden><input id="scanPath" dir="ltr" placeholder="D:\Downloads\file.zip" autocomplete="off"><span class="muted small">أو دوس كليك يمين على أي ملف أو فولدر واختار <b>افحص بـ K Guard</b></span></div>
+          <div class="pathrow" id="pathRow" hidden><div class="inline"><button class="ghost" id="pickScanFolder">اختار فولدر</button><button class="ghost" id="pickScanFile">اختار ملف</button><span class="path" id="scanPathShow"></span></div><input id="scanPath" type="hidden"><span class="muted small">أو دوس كليك يمين على أي ملف أو فولدر في الويندوز واختار <b>افحص بـ K Guard</b></span></div>
           <div class="hero-actions"><button class="primary big" id="scanGo">ابدأ الفحص</button></div>
           <div id="scanResult"></div>
         </div>
@@ -142,8 +142,8 @@
         <p class="muted">الاستثناء معناه إن K Guard يسيب برنامج أو ملف في حاله. إضافة استثناء محتاجة موافقة مدير الجهاز عشان مفيش برنامج خبيث يقدر يستثني نفسه.</p>
         <div class="card addexc">
           <h3><svg class="ic"><use href="#i-plus"/></svg> استثناء جديد</h3>
-          <div class="excform"><select id="excKind"><option value="process">حارس العمليات: يشتغل من غير سؤال</option><option value="net">الجدار الناري: يكلم النت</option><option value="cam">الكاميرا والمايك: يستخدمهم</option><option value="file">التنزيلات: ما يتعزلش</option></select><input id="excPath" dir="ltr" placeholder="C:\Program Files\App\app.exe" autocomplete="off"><button class="primary" id="excAdd">أضف الاستثناء</button></div>
-          <p class="hint">اكتب المسار الكامل للبرنامج. استثني بس اللي إنت متأكد منه: الاستثناء بيخلي K Guard يغمّض عينه عنه.</p>
+          <div class="excform"><select id="excKind"><option value="process">حارس العمليات: يشتغل من غير سؤال</option><option value="net">الجدار الناري: يكلم النت</option><option value="cam">الكاميرا والمايك: يستخدمهم</option><option value="file">التنزيلات: ما يتعزلش</option></select><button class="primary" id="excAdd">اختار البرنامج واستثنيه</button></div>
+          <p class="hint">استثني بس اللي إنت متأكد منه: الاستثناء بيخلي K Guard يغمّض عينه عنه.</p>
         </div>
         <div id="excList"></div>
       </div>
@@ -292,36 +292,88 @@
 
     <!-- ================= SETTINGS ================= -->
     <section id="settings" class="page">
-      <header class="page-head"><h1>الإعدادات</h1></header>
-      <div class="card">
-        <h3><svg class="ic"><use href="#i-game"/></svg> وضع الألعاب</h3>
-        <p class="muted">وانت بتلعب أو بتتفرج على حاجة شاشة كاملة، K Guard مش بيطلّعلك أي شباك. الحماية شغالة زي ما هي: أي هجوم بيتوقف، وأي برنامج محتاج قرار بيتمنع لحد ما تخلّص. لما تقفل اللعبة بيوصلك إشعار واحد بكل اللي حصل.</p>
-        <label class="switch"><input type="checkbox" id="gameAuto"><span></span> شغّله لوحده لما لعبة أو فيلم يبقى شاشة كاملة</label>
-        <div class="inline gap"><span>أو شغّله دلوقتي لمدة:</span> <button class="ghost small" data-game="60">ساعة</button> <button class="ghost small" data-game="180">3 ساعات</button> <button class="ghost small" data-game="0" id="gameOff" hidden>اقفله</button></div>
+      <header class="page-head"><h1>الإعدادات</h1><p>أي إعداد بيقوّي الحماية بيتحفظ على طول. أي إعداد بيضعّفها بيطلب موافقة مدير الجهاز، عشان مفيش برنامج خبيث يقدر يغيّره من وراك.</p></header>
+      <div class="setgrid">
+        <nav class="setnav" id="setNav">
+          <button class="active" data-sec="general"><svg class="ic"><use href="#i-gear"/></svg> عام</button>
+          <button data-sec="protection"><svg class="ic"><use href="#i-shield"/></svg> الحماية</button>
+          <button data-sec="scans"><svg class="ic"><use href="#i-scan"/></svg> الفحص والتحديثات</button>
+          <button data-sec="folders"><svg class="ic"><use href="#i-flame"/></svg> الفولدرات</button>
+          <button data-sec="game"><svg class="ic"><use href="#i-game"/></svg> وضع الألعاب</button>
+          <button data-sec="data"><svg class="ic"><use href="#i-log"/></svg> السجل والبيانات</button>
+          <button data-sec="about"><svg class="ic"><use href="#i-pass"/></svg> عن K Guard</button>
+        </nav>
+        <div class="setbody">
+          <div class="setsec" data-sec="general">
+            <h2>عام</h2>
+            <div class="sgroup">
+              <div class="srow"><div><b>اللغة</b><small>لغة البرنامج كله.</small></div><div class="sctl"><div class="chips" id="langPick"><button class="chip" data-lang="ar">العربية</button><button class="chip" data-lang="en">English</button></div></div></div>
+              <div class="srow"><div><b>الشكل</b><small>غامق، فاتح، أو زي ويندوز.</small></div><div class="sctl"><div class="chips" id="themePick"><button class="chip" data-theme="auto">زي ويندوز</button><button class="chip" data-theme="dark">غامق</button><button class="chip" data-theme="light">فاتح</button></div></div></div>
+              <div class="srow"><div><b>اللون</b><small>اللون الأساسي للبرنامج.</small></div><div class="sctl"><div class="chips" id="accentPick"><button class="chip" data-accent="emerald"><i class="sw" style="background:#00b386"></i>زمردي</button><button class="chip" data-accent="orange"><i class="sw" style="background:#ff7a1a"></i>برتقالي</button><button class="chip" data-accent="gold"><i class="sw" style="background:#f2b705"></i>دهبي</button></div></div></div>
+              <div class="srow"><div><b>الإشعارات</b><small>"الخطير بس": إشعار لما يتوقف هجوم أو سرقة أو يتلقى فيروس. الباقي بيتسجل في السجل من غير ما يقاطعك.</small></div><div class="sctl"><div class="chips" data-choice="notifyLevel"><button class="chip" data-v="all">كل التنبيهات</button><button class="chip" data-v="critical">الخطير بس</button></div></div></div>
+            </div>
+          </div>
+
+          <div class="setsec" data-sec="protection" hidden>
+            <h2>الحماية</h2>
+            <div class="sgroup">
+              <div class="srow"><div><b>وضع الحماية</b><small>صارم: بيجمّد البرامج المشبوهة ويسألك، ويقتل الهجمات المؤكدة فورًا (موصى به). مراقبة بس: بيسجّل من غير ما يمنع، ومحتاج موافقة مدير.</small></div><div class="sctl"><label class="radio"><input type="radio" name="mode" value="strict"> صارم</label><label class="radio"><input type="radio" name="mode" value="audit"> مراقبة بس</label></div></div>
+              <div class="srow"><div><b>وقت القرار</b><small>البرنامج المشبوه بيفضل متجمّد مستني ردك المدة دي، وبعدها بيتقفل.</small></div><div class="sctl"><div class="chips" data-choice="decisionTimeout"><button class="chip" data-v="60">دقيقة</button><button class="chip" data-v="120">دقيقتين</button><button class="chip" data-v="300">5 دقايق</button></div></div></div>
+              <div class="srow"><div><b>كل حارس لوحده</b><small>إعدادات واستثناءات كل حارس.</small></div><div class="sctl"><button class="ghost small" data-goto="protection">افتح الحرّاس</button></div></div>
+              <div class="srow"><div><b>الاستثناءات</b><small>البرامج والملفات اللي إنت قلت لـ K Guard يسيبها.</small></div><div class="sctl"><button class="ghost small" id="setOpenExc">افتح الاستثناءات</button></div></div>
+              <div class="srow"><div><b>الحماية الكاملة من ويندوز</b><small>قواعد ASR والحماية من الفدية وحماية الشبكة وDNS المشفّر.</small></div><div class="sctl"><button class="ghost small" id="setHarden">شغّلها تاني</button></div></div>
+            </div>
+          </div>
+
+          <div class="setsec" data-sec="scans" hidden>
+            <h2>الفحص والتحديثات</h2>
+            <div class="sgroup">
+              <div class="srow"><div><b>فحص سريع مجدول</b><small>Defender بيعمل فحص سريع لوحده. مش بيشتغل وانت بتلعب.</small></div><div class="sctl"><div class="chips" data-choice="scheduledScan"><button class="chip" data-v="daily">كل يوم</button><button class="chip" data-v="weekly">كل أسبوع</button><button class="chip" data-v="off">مقفول</button></div></div></div>
+              <div class="srow"><div><b>الساعة</b><small>الفحص المجدول بيبدأ من الساعة دي.</small></div><div class="sctl"><select id="scanHour"><option value="0">12 بالليل</option><option value="2">2 الفجر</option><option value="4">4 الفجر</option><option value="9">9 الصبح</option><option value="12">12 الضهر</option><option value="14">2 العصر</option><option value="18">6 المغرب</option><option value="21">9 بالليل</option></select></div></div>
+              <div class="srow"><div><b>فحص الفلاشات بـ Defender</b><small>فحص كامل لأي فلاشة أول ما تدخل.</small></div><div class="sctl"><label class="switch"><input type="checkbox" data-set2="usbDefenderScan"><span></span></label></div></div>
+              <div class="srow"><div><b>تحديثات البرامج</b><small>يدوّر على تحديثات لوحده مرتين في اليوم. التحديث نفسه بيحصل بس لما تدوس.</small></div><div class="sctl"><label class="switch"><input type="checkbox" data-set2="updatesAuto"><span></span></label></div></div>
+              <div class="srow"><div><b>آخر فحص مجدول</b><small id="lastSched">--</small></div><div class="sctl"><button class="ghost small" data-goto="scanpage">صفحة الفحص</button></div></div>
+            </div>
+          </div>
+
+          <div class="setsec" data-sec="folders" hidden>
+            <h2>الفولدرات</h2>
+            <div class="sgroup">
+              <div class="srow"><div><b>محمية من الفدية</b><small id="protectList"></small></div><div class="sctl"><button class="primary small" id="setProtectAdd">اختار فولدر واحميه</button></div></div>
+              <div class="srow"><div><b>تنزيلات بتتراقب</b><small id="watchList"></small></div><div class="sctl"><button class="ghost small" id="setWatchAdd">اختار فولدر</button></div></div>
+              <div class="srow"><div><b>التفاصيل والشيل</b><small>شيل الحماية عن فولدر، وشوف البرامج المسموح لها.</small></div><div class="sctl"><button class="ghost small" data-guardopen="ransom">الحماية من الفدية</button></div></div>
+            </div>
+          </div>
+
+          <div class="setsec" data-sec="game" hidden>
+            <h2>وضع الألعاب</h2>
+            <p class="muted">وانت بتلعب أو بتتفرج على حاجة شاشة كاملة، K Guard مش بيطلّعلك أي شباك. الحماية شغالة زي ما هي: أي هجوم بيتوقف، وأي برنامج محتاج قرار بيتمنع لحد ما تخلّص. لما تقفل اللعبة بيوصلك إشعار واحد بكل اللي حصل. وكمان الفحص المجدول وتحديثات البرامج بيستنوا لحد ما تخلّص.</p>
+            <div class="sgroup">
+              <div class="srow"><div><b>يشتغل لوحده</b><small>أول ما لعبة أو فيلم يبقى شاشة كاملة.</small></div><div class="sctl"><label class="switch"><input type="checkbox" id="gameAuto"><span></span></label></div></div>
+              <div class="srow"><div><b>شغّله دلوقتي</b><small>لو اللعبة مش شاشة كاملة.</small></div><div class="sctl"><div class="chips"><button class="chip" data-game="60">ساعة</button><button class="chip" data-game="180">3 ساعات</button><button class="chip" data-game="0" id="gameOff" hidden>اقفله</button></div></div></div>
+            </div>
+          </div>
+
+          <div class="setsec" data-sec="data" hidden>
+            <h2>السجل والبيانات</h2>
+            <div class="sgroup">
+              <div class="srow"><div><b>صدّر السجل</b><small>ملف فيه كل اللي K Guard شافه وعمله، لو حد بيساعدك يحتاج يشوفه.</small></div><div class="sctl"><button class="ghost small" id="setExport">صدّر</button></div></div>
+              <div class="srow"><div><b>الملفات المعزولة</b><small>الملفات الخطيرة اللي اتنقلت لمكان آمن.</small></div><div class="sctl"><button class="ghost small" data-goto="quarantine">العزل</button></div></div>
+              <div class="srow"><div><b>نسخ برامج اتشالت</b><small>نسخ احتياطية من بواقي البرامج اللي شلتها بأداة الإزالة.</small></div><div class="sctl"><button class="ghost small" data-goto="tools">الأدوات</button></div></div>
+            </div>
+          </div>
+
+          <div class="setsec" data-sec="about" hidden>
+            <h2>عن K Guard</h2>
+            <div class="sgroup">
+              <div class="srow"><div><b>K Guard</b><small id="aboutVer"></small></div><div class="sctl"></div></div>
+              <div class="srow"><div><b>إزاي بيشتغل</b><small>K Guard بيشتغل فوق Microsoft Defender: Defender هو المضاد للفيروسات، وK Guard بيشغّل أقوى أسلحته المقفولة، وبيمسك اللي Defender بيفوّته (برامج سرقة الباسوردات، الكراكات الملغمة، تسريب البيانات)، وبيحميك من الغلطة قبل ما تحصل.</small></div><div class="sctl"></div></div>
+              <div class="srow"><div><b>رجوع الإعدادات</b><small>بيرجّع إعدادات Defender وويندوز زي ما كانت قبل K Guard (محتاج موافقة مدير).</small></div><div class="sctl"><button id="unhardenBtn" class="danger-outline small">رجّع الإعدادات القديمة</button></div></div>
+            </div>
+            <p class="muted small credits">الخطوط: IBM Plex Sans Arabic وChanga (<a href="fonts/OFL.txt" target="_blank">رخصة OFL</a>). شباك البرنامج: Microsoft WebView2.</p>
+          </div>
+        </div>
       </div>
-      <div class="card">
-        <h3>وضع الحماية</h3>
-        <label class="radio"><input type="radio" name="mode" value="strict"> <b>صارم</b>: يجمّد البرامج المشبوهة ويسألك، ويقتل الهجمات المؤكدة فورًا (موصى به)</label>
-        <label class="radio"><input type="radio" name="mode" value="audit"> <b>مراقبة بس</b>: يسجّل من غير ما يمنع (محتاج موافقة مدير)</label>
-      </div>
-      <div class="card">
-        <h3>الشكل</h3>
-        <div class="chips" id="themePick"><button class="chip" data-theme="auto">زي ويندوز</button><button class="chip" data-theme="dark">غامق</button><button class="chip" data-theme="light">فاتح</button></div>
-        <h3>اللون</h3>
-        <div class="chips" id="accentPick"><button class="chip" data-accent="emerald"><i class="sw" style="background:#00b386"></i>زمردي</button><button class="chip" data-accent="orange"><i class="sw" style="background:#ff7a1a"></i>برتقالي</button><button class="chip" data-accent="gold"><i class="sw" style="background:#f2b705"></i>دهبي</button></div>
-      </div>
-      <div class="card">
-        <h3>الفولدرات المحمية من برامج الفدية</h3>
-        <p id="protectList" class="mono"></p>
-        <h3>فولدرات التنزيلات المراقبة</h3>
-        <p id="watchList" class="mono"></p>
-      </div>
-      <div class="card">
-        <h3>رجوع الإعدادات</h3>
-        <p class="muted">بيرجّع إعدادات Defender وويندوز زي ما كانت قبل K Guard.</p>
-        <button id="unhardenBtn" class="danger-outline">رجّع الإعدادات القديمة</button>
-      </div>
-      <p class="muted small credits">الخط: IBM Plex Sans Arabic (<a href="fonts/OFL.txt" target="_blank">رخصة OFL</a>).</p>
     </section>
   </main>
 </div>
@@ -335,5 +387,6 @@
 <script src="vault.js"></script>
 <script src="guards.js"></script>
 <script src="tools.js"></script>
+<script src="settings.js"></script>
 </body>
 </html>
