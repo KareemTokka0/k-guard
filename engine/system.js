@@ -81,6 +81,13 @@ async function onCredentialRead(d) {
 function runPs(args, timeout = 120000) {
   return new Promise((resolve) => execFile(PS, args, { windowsHide: true, timeout, maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => resolve({ err, stdout: String(stdout || ''), stderr: String(stderr || '') })));
 }
+// Defender's allow lists are admin-only to read; the dashboard shows them from this copy (read-only for users).
+const DEFENDER_LISTS = path.join(DATA_DIR, 'defender-lists.json');
+async function exportDefenderLists() {
+  const cmd = "$p = Get-MpPreference; [ordered]@{ asr = @($p.AttackSurfaceReductionOnlyExclusions | Where-Object { $_ }); cfa = @($p.ControlledFolderAccessAllowedApplications | Where-Object { $_ }); folders = @($p.ControlledFolderAccessProtectedFolders | Where-Object { $_ }); exclusions = @($p.ExclusionPath | Where-Object { $_ }); processes = @($p.ExclusionProcess | Where-Object { $_ }) } | ConvertTo-Json -Compress";
+  const r = await runPs(['-NoProfile', '-NonInteractive', '-Command', cmd], 60000);
+  try { const j = JSON.parse(r.stdout.trim()); for (const k of Object.keys(j)) j[k] = arr(j[k]).filter((x) => typeof x === 'string'); writeJson(DEFENDER_LISTS, { time: new Date().toISOString(), ...j }); } catch { }
+}
 let keeping = false;
 let lastReapply = 0;
 const failedRemovals = new Set();
@@ -302,6 +309,8 @@ function main() {
   startEvents();
   setInterval(() => fs.writeFileSync(HEART, new Date().toISOString()), 30000).unref;
   setInterval(() => keepProtections('periodic').catch(() => {}), 5 * 60000);
+  setTimeout(() => exportDefenderLists().catch(() => {}), 50000);
+  setInterval(() => exportDefenderLists().catch(() => {}), 10 * 60000);
   setInterval(watchdog, 60000);
   // Keep the read-audit rule on the browser files (Chrome replaces "Local State" when it saves).
   const refreshAudit = async () => {

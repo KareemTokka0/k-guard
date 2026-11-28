@@ -40,7 +40,11 @@ async function askNow(alert) {
   try {
     let answer = await runDialog(file);
     if (answer === 'allow' && settings.allowNeedsAdmin !== false) {
-      const ok = await confirmElevated();
+      // The same administrator prompt writes the exception into the admin-only list (malware cannot fake it).
+      const x = alert.exception;
+      const ok = x && elevator
+        ? (await elevator('elevate', ['-Action', 'AddException', '-Kind', x.kind, '-File', x.file].concat(x.sha256 ? ['-Hash', x.sha256] : []))).code === 0
+        : await confirmElevated();
       record('decision', ok ? 'warn' : 'info', { message: ok ? 'admin confirmed allow' : 'admin prompt declined', file: alert.file });
       if (!ok) answer = 'block';
     }
@@ -70,5 +74,5 @@ function confirmElevated() {
   });
 }
 
-let holdHook = null;
-module.exports = { ask, confirmElevated, setSpawnHook: (fn) => { onSpawn = fn; }, setHoldHook: (fn) => { holdHook = fn; } };
+let holdHook = null; let elevator = null;
+module.exports = { ask, confirmElevated, setSpawnHook: (fn) => { onSpawn = fn; }, setHoldHook: (fn) => { holdHook = fn; }, setElevator: (fn) => { elevator = fn; } };
