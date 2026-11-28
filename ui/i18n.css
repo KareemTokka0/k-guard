@@ -1,0 +1,22 @@
+/* K Guard English (LTR) overrides. New file. Link it AFTER style.css:
+ * <link rel="stylesheet" href="i18n.css">  (only needed for English; harmless in Arabic
+ * because every rule is scoped to :root[dir="ltr"]). */
+
+/* Paths, IPs and key-values are LTR text: keep them left-aligned in an English page. */
+:root[dir="ltr"] .mono,
+:root[dir="ltr"] .path,
+:root[dir="ltr"] .ev .path,
+:root[dir="ltr"] .vpw { text-align: left; }
+
+/* Active nav bar sits on the start edge (left in LTR): round its inner corners. */
+:root[dir="ltr"] .tab.active::before { border-radius: 3px 0 0 3px; }
+
+/* Indeterminate progress bar should sweep left to right in LTR. */
+@keyframes kgIndetLtr {
+  0% { transform: translateX(-120%); }
+  100% { transform: translateX(340%); }
+}
+:root[dir="ltr"] .bar.indet i { animation-name: kgIndetLtr; }
+
+/* Toast is pinned to the bottom-start corner in Arabic (left) and bottom-start in English. */
+:root[dir="ltr"] .toast { left: 24px; right: auto; }
