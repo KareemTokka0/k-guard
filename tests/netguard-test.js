@@ -160,6 +160,19 @@ const conn = (w, pid, p, remote, port = 443) => { w.procs[pid] = p; w.conns.push
     assert(!s.g.stats().dnsHealthy, 'health flag');
   });
 
+  await t('DNS health ignores connections that predate the guard and DoH servers', async () => {
+    // Right after install the cache was cleared: a dozen long-lived connections have no name. That is not a broken cache.
+    const s = setup();
+    for (let i = 1; i <= 12; i++) conn(s.w, 300 + i, P.signed, '35.190.46.' + i);
+    conn(s.w, 399, P.signed, '9.9.9.9');
+    await s.g.tick(); s.advance(4000); await s.g.tick();
+    assert(s.g.stats().dnsHealthy, 'old connections made the cache look broken');
+    // New connections that also have no name do mean the cache is unusable.
+    for (let i = 1; i <= 6; i++) conn(s.w, 400 + i, P.signed, '52.10.20.' + i);
+    s.advance(4000); await s.g.tick();
+    assert(!s.g.stats().dnsHealthy, 'new nameless traffic should pause the raw-IP rule');
+  });
+
   await t('connections already open during warm-up are not judged as raw-IP C2', async () => {
     const s = setup({ warmupMs: 60000 }); conn(s.w, 75, P.rat, '45.137.21.9', 4449);
     await s.g.tick(); s.advance(6000); await s.g.tick(); s.advance(70000); await s.g.tick();
