@@ -8,6 +8,7 @@
 //   signed program installed in Program Files / Windows                      -> noted silently
 const path = require('path');
 const { record, state, saveState, settings, bus, lower } = require('./core');
+const exceptions = require('./exceptions');
 
 const USER_WRITABLE = /^[a-z]:\\users\\[^\\]+\\(appdata\\(roaming|locallow|local(?!\\programs\\))|downloads|desktop|documents|music|videos|pictures|onedrive[^\\]*)\\|^[a-z]:\\users\\public\\|^c:\\programdata\\(?!microsoft\\)|^[a-z]:\\\$recycle\.bin\\|^c:\\windows\\temp\\/i;
 const INSTALLED = /^[a-z]:\\(windows|program files|program files \(x86\))\\|^[a-z]:\\users\\[^\\]+\\appdata\\local\\programs\\/i;
@@ -40,7 +41,7 @@ function createCamGuard(worker) {
     const key = e.cap + '|' + lower(e.path);
     const firstEver = !state.camSeen[key];
     let sig = null; try { sig = await worker.call('sig', { path: e.path }, 15000); } catch { }
-    const verdict = judge(e.path, sig, settings.mode);
+    const verdict = exceptions.has('cam', { path: e.path }) ? 'quiet' : judge(e.path, sig, settings.mode);
     if (verdict === 'retry') return false;
     if (firstEver) { state.camSeen[key] = new Date().toISOString(); saveState(); }
     const name = path.win32.basename(e.path);

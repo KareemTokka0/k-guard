@@ -13,6 +13,7 @@ const decide = require('./decide');
 const quarantine = require('./quarantine');
 const sandbox = require('./sandbox');
 const cracked = require('./cracked');
+const exceptions = require('./exceptions');
 
 const ARCHIVE_TEMP = regexList(threats.archiveTempPathPatterns);
 const LOLBINS = new Set(threats.lolbins);
@@ -196,7 +197,7 @@ async function askAbout(p, a) {
   if (!audit) { try { frozen = arr(await urgent.call('suspend', { pid: p.pid, tree: true }, 5000)); } catch { } }
   const sig = p.path ? await sigOf(p.path) : { status: 'Unknown' };
   let sha = null; try { sha = p.path ? await require('./core').sha256File(p.path) : null; } catch { }
-  if (sha && trustedHash(sha)) { await resume(frozen); record('process', 'info', { action: 'trusted', pid: p.pid, path: p.path, sha256: sha }); return; }
+  if (exceptions.has('process', { path: p.path, sha256: sha })) { await resume(frozen); record('process', 'info', { action: 'trusted', pid: p.pid, path: p.path, sha256: sha }); return; }
 
   const signedOk = sig.status === 'Valid';
   if (a.action === 'check' && signedOk) { await resume(frozen); record('process', 'info', { action: 'allowed-signed', pid: p.pid, path: p.path, signer: sig.signer, reasons: a.reasons }); return; }
@@ -215,6 +216,7 @@ async function askAbout(p, a) {
     kind: 'process', severity: sig.status === 'HashMismatch' ? 'critical' : 'danger',
     title: 'K Guard وقّف برنامج قبل ما يشتغل',
     file: p.path, name: path.basename(p.path || p.name || ''), reasons, sha256: sha, signature: sig,
+    exception: p.path ? { kind: 'process', file: p.path, sha256: sha } : null,
     sandbox: sandbox.available() && /\.exe$/i.test(p.path || '')
   });
   if (answer === 'sandbox') {
@@ -226,7 +228,6 @@ async function askAbout(p, a) {
   }
   if (answer === 'allow') {
     await resume(frozen);
-    if (sha) { state.trusted.push({ sha256: sha, path: p.path, time: new Date().toISOString() }); saveState(); }
     record('process', 'warn', { action: 'user-allowed', pid: p.pid, path: p.path, sha256: sha, reasons });
   } else {
     let killed = []; try { killed = arr(await urgent.call('kill', { pid: p.pid, tree: true })); } catch { }

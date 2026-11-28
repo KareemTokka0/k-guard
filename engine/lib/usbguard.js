@@ -63,7 +63,7 @@ function createUsbGuard({ worker, scanDrive, log, alert } = {}) {
     if (alert && (r.verdict === 'critical' || r.verdict === 'danger')) alert({ kind: 'usb', title: `الفلاشة ${r.label || r.drive} فيها فيروس`, body: (r.findings[0] || {}).ar + ' افتح K Guard ودوس "نضّف الفلاشة". ماتفتحش أي اختصار عليها.' });
     if (!scanDrive || (opts.quiet && r.verdict === 'ok')) r.defender = 'skipped';
     else {
-      scanDrive(root).then((threats) => { r.defender = threats && threats.length ? 'threats' : 'clean'; r.threats = threats || []; }).catch(() => { r.defender = 'failed'; });
+      scanDrive(root).then((threats) => { r.defender = threats === null ? 'skipped' : threats.length ? 'threats' : 'clean'; r.threats = threats || []; }).catch(() => { r.defender = 'failed'; });
     }
     return r;
   }

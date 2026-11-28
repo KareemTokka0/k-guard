@@ -4,7 +4,10 @@
 #   -Action BrowserLockdown                               turn off password saving in Chrome and Edge (HKLM policy)
 #   -Action BrowserShield | BrowserShieldOff              force-install (or remove) uBlock Origin Lite in Chrome (HKLM policy)
 #   -Action Unblock -File <exact path>                   remove K Guard's outbound firewall block for one program
-param([string]$Action, [string]$Kind, [string]$File, [string]$Mode, [string]$Report = '')
+#   -Action AddException -Kind process|net|cam|file -File <path> [-Hash] [-Note]   admin-only exceptions list
+#   -Action RemoveException -File <exception id>
+#   -Action RemoveDefenderAllow -Kind asr|cfa -File <path>
+param([string]$Action, [string]$Kind, [string]$File, [string]$Mode, [string]$Hash = '', [string]$Note = '', [string]$Report = '')
 $ErrorActionPreference = 'Stop'
 $out = [ordered]@{ action = $Action; kind = $Kind; file = $File; mode = $Mode; steps = New-Object System.Collections.ArrayList }
 function Step($n, $s, $d) { [void]$out.steps.Add([ordered]@{ step = $n; status = $s; detail = "$d" }) }
@@ -50,6 +53,35 @@ try {
       Step 'chrome' 'ok' 'uBlock Origin Lite policy removed'
       Write-Audit ([ordered]@{ kind = 'browser-shield'; on = $false })
     }
+  } elseif ($Action -eq 'AddException' -or $Action -eq 'RemoveException') {
+    # Admin-only exceptions list (engine\lib\exceptions.js). -Kind process|net|cam|file, -File exact path, -Hash optional.
+    $ef = Join-Path $env:ProgramData 'K Guard\exceptions.json'
+    $list = @(); if (Test-Path -LiteralPath $ef) { try { $list = @(Get-Content -LiteralPath $ef -Raw -Encoding UTF8 | ConvertFrom-Json) } catch { $list = @() } }
+    if ($Action -eq 'AddException') {
+      if ('process', 'net', 'cam', 'file' -notcontains $Kind) { throw "unknown kind $Kind" }
+      if (-not $File) { throw 'no file' }
+      $name = [IO.Path]::GetFileName($File).ToLower()
+      if ($Kind -ne 'file' -and (($hosts -contains $name) -or $File -like ($env:windir + '\*'))) { throw 'refused: script host or Windows file' }
+      $hash = $Hash
+      if (-not $hash -and (Test-Path -LiteralPath $File -PathType Leaf)) { $hash = (Get-FileHash -LiteralPath $File -Algorithm SHA256).Hash.ToLower() }
+      $list = @($list | Where-Object { -not ($_.kind -eq $Kind -and $_.path -eq $File) })
+      $list += [ordered]@{ id = [guid]::NewGuid().ToString('N').Substring(0, 12); kind = $Kind; path = $File; sha256 = $hash; note = $Note; time = (Get-Date).ToString('o'); by = $env:USERNAME }
+      Step 'exception' 'ok' "$Kind $File"
+      Write-Audit ([ordered]@{ kind = 'exception-add'; what = $Kind; file = $File; sha256 = $hash })
+    } else {
+      $before = $list.Count; $list = @($list | Where-Object { $_.id -ne $File })
+      if ($list.Count -eq $before) { throw 'no such exception' }
+      Step 'exception' 'ok' "removed $File"
+      Write-Audit ([ordered]@{ kind = 'exception-remove'; id = $File })
+    }
+    ConvertTo-Json @($list) -Depth 3 | Set-Content -LiteralPath $ef -Encoding UTF8
+  } elseif ($Action -eq 'RemoveDefenderAllow') {
+    # Taking a program back out of ASR / Controlled Folder Access allow lists (strengthening, but Defender needs admin).
+    if ($Kind -eq 'asr') { Remove-MpPreference -AttackSurfaceReductionOnlyExclusions $File }
+    elseif ($Kind -eq 'cfa') { Remove-MpPreference -ControlledFolderAccessAllowedApplications $File }
+    else { throw "unknown kind $Kind" }
+    Step 'defender' 'ok' "$Kind removed $File"
+    Write-Audit ([ordered]@{ kind = 'defender-allow-remove'; what = $Kind; file = $File })
   } elseif ($Action -eq 'TrustExtension') {
     # $File carries the 32-letter extension ID the user said is theirs.
     if ($File -notmatch '^[a-p]{32}$') { throw 'bad extension id' }
@@ -65,6 +97,12 @@ try {
     if (-not $rules.Count) { throw 'no K Guard rule for this program' }
     $rules | Remove-NetFirewallRule
     Step 'unblock' 'ok' "$($rules.Count) rule(s) $File"
+    # Remember it, or the firewall guard would block it again on its next connection.
+    $ef = Join-Path $env:ProgramData 'K Guard\exceptions.json'
+    $list = @(); if (Test-Path -LiteralPath $ef) { try { $list = @(Get-Content -LiteralPath $ef -Raw -Encoding UTF8 | ConvertFrom-Json) } catch { $list = @() } }
+    $list = @($list | Where-Object { -not ($_.kind -eq 'net' -and $_.path -eq $File) })
+    $list += [ordered]@{ id = [guid]::NewGuid().ToString('N').Substring(0, 12); kind = 'net'; path = $File; sha256 = $(if (Test-Path -LiteralPath $File -PathType Leaf) { (Get-FileHash -LiteralPath $File -Algorithm SHA256).Hash.ToLower() } else { '' }); note = 'unblock'; time = (Get-Date).ToString('o'); by = $env:USERNAME }
+    ConvertTo-Json @($list) -Depth 3 | Set-Content -LiteralPath $ef -Encoding UTF8
     Write-Audit ([ordered]@{ kind = 'unblock'; file = $File })
   } elseif ($Action -eq 'AllowFile') {
     if (-not (Test-Path -LiteralPath $File -PathType Leaf)) { throw 'file not found' }

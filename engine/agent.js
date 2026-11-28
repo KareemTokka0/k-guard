@@ -21,6 +21,36 @@ const firewall = require('./lib/firewall').createFirewall();
 const camguard = require('./lib/camguard').createCamGuard(new ps.Worker()); // own worker: ps.slow can be busy for minutes
 const updater = require('./lib/updater');
 const browsers = require('./lib/browsers');
+const exceptions = require('./lib/exceptions');
+// Settings the dashboard may change without an administrator: only ones that make protection stronger or are
+// neutral. Turning a guard off or loosening it goes through elevate.ps1 (UAC) instead.
+const SAFE_SETTINGS = {
+  gameModeAuto: 'bool', usbDefenderScan: 'bool', notifyInfo: 'bool', updatesAuto: 'bool',
+  updIgnore: 'list', extraScanFolders: 'list', watchDownloads: 'list'
+};
+function pickSettings() {
+  return { mode: settings.mode, decisionTimeout: settings.decisionTimeout, allowDelay: settings.allowDelay, quarantineCritical: settings.quarantineCritical !== false, removeMaliciousPersistence: settings.removeMaliciousPersistence !== false, gameModeAuto: settings.gameModeAuto !== false, usbDefenderScan: settings.usbDefenderScan !== false, updatesAuto: settings.updatesAuto !== false, updIgnore: settings.updIgnore || [], watchDownloads: settings.watchDownloads || [], extraScanFolders: settings.extraScanFolders || [], protectFolders: settings.protectFolders || [], keptCracked: settings.keptCracked || [] };
+}
+function setSettings(patch) {
+  const out = {};
+  for (const [k, v] of Object.entries(patch)) {
+    const t = SAFE_SETTINGS[k]; if (!t) throw new Error('setting-needs-admin:' + k);
+    if (t === 'bool') out[k] = !!v;
+    else if (t === 'list') {
+      const list = (Array.isArray(v) ? v : []).map((x) => String(x).trim()).filter(Boolean).slice(0, 50);
+      if (k === 'watchDownloads') {
+        // Adding watched folders is free; removing one (watching less) is not allowed from here.
+        const cur = (settings.watchDownloads || []).map(lower);
+        if (cur.some((c) => !list.map(lower).includes(c))) throw new Error('setting-needs-admin:' + k);
+        if (list.some((d) => !/^[a-z]:\\/i.test(d) || !fs.existsSync(d))) throw new Error('bad-path');
+      }
+      out[k] = list;
+    }
+  }
+  saveSettings(out);
+  if ('watchDownloads' in out) { try { filewatch.stop(); filewatch.start(); } catch { } }
+  return pickSettings();
+}
 // Values of a registry key (data column of `reg query`), [] when the key or value is missing.
 function regValues(key, name) {
   try {
@@ -32,7 +62,7 @@ const gamemodeLib = require('./lib/gamemode');
 const { createUsbGuard } = require('./lib/usbguard');
 const scanner = require('./lib/mpscan').createScanner({ worker: new ps.Worker(), log: record }); // own worker: scans block for hours
 const gm = gamemodeLib.createGameMode({ worker: ps.urgent, settings, save: saveSettings, log: record, onEnd: (held) => { const s = gamemodeLib.summary(held); if (s) toastNow(s.title, s.body); } });
-const usb = createUsbGuard({ worker: ps.urgent, log: record, alert: (a) => bus.emit('alert', a), scanDrive: (root) => scanner.start('custom', root, 'usb').done.then((r) => r.threats) });
+const usb = createUsbGuard({ worker: ps.urgent, log: record, alert: (a) => bus.emit('alert', a), scanDrive: (root) => (settings.usbDefenderScan === false ? Promise.resolve(null) : scanner.start('custom', root, 'usb').done.then((r) => r.threats)) });
 // Waits while a game is in front (update checks and the check-up use CPU and disk).
 const whenFree = (fn) => { if (gm.active()) setTimeout(() => whenFree(fn), 10 * 60000); else fn().catch(() => {}); };
 
@@ -53,6 +83,7 @@ bus.on('alert', (a) => {
   toastNow(a.title, a.body);
 });
 decide.setSpawnHook((pid) => procguard.addOwnPid(pid));
+decide.setElevator((script, args) => runElevated(script, args));
 decide.setHoldHook((alert) => { if (!gm.active()) return false; gm.hold({ kind: 'question', title: alert.title, name: alert.name, file: alert.file }); return true; });
 
 // ---------- system service events (written by the SYSTEM task) ----------
@@ -132,9 +163,41 @@ async function action(name, args = {}) {
       return { quarantined: out };
     }
     case 'restore': {
-      if (!(await decide.confirmElevated())) return { ok: false, reason: 'declined' };
+      // One administrator prompt both confirms and writes a "file" exception, or the guard would quarantine it again.
+      const m = quarantine.list().find((x) => x.id === args.id);
+      if (!m) return { ok: false, reason: 'missing' };
+      const r = await runElevated('elevate', ['-Action', 'AddException', '-Kind', 'file', '-File', m.original].concat(m.sha256 ? ['-Hash', m.sha256] : []).concat(['-Note', 'restored']));
+      if (r.code !== 0) return { ok: false, reason: r.declined ? 'declined' : 'failed', declined: r.declined };
       return { ok: true, meta: quarantine.restore(args.id) };
     }
+    case 'exceptions': {
+      const sysDir = path.dirname(SYS_EVENTS);
+      let blocked = []; try { blocked = await firewall.listBlocked(); } catch { }
+      return { list: exceptions.list(), kinds: exceptions.KINDS, defender: readJson(path.join(sysDir, 'defender-lists.json'), null), blocked, extensions: readJson(path.join(sysDir, 'trusted-extensions.json'), []) };
+    }
+    case 'exception-add': {
+      const kind = String(args.kind || ''); const file = String(args.file || '').trim().replace(/^"(.*)"$/, '$1');
+      if (!exceptions.KINDS[kind]) throw new Error('bad-kind');
+      if (!/^[a-z]:\\[^\r\n\0"]+$/i.test(file)) throw new Error('bad-path');
+      if (kind !== 'file' && !fs.existsSync(file)) throw new Error('missing');
+      const r = await runElevated('elevate', ['-Action', 'AddException', '-Kind', kind, '-File', file, '-Note', 'dashboard']);
+      if (r.code === 0) record('settings', 'warn', { action: 'exception-added', kind, path: file, reasons: [{ code: 'USER_EXCEPTION', ar: `إنت عملت استثناء (${exceptions.KINDS[kind]}) بموافقة مدير` }] });
+      return { ok: r.code === 0, declined: r.declined, error: r.code !== 0 && !r.declined && r.report ? (r.report.steps.find((s) => s.status === 'failed') || {}).detail : null };
+    }
+    case 'exception-remove': {
+      const id = String(args.id || ''); if (!/^[0-9a-f]{6,40}$/i.test(id)) throw new Error('bad-id');
+      const r = await runElevated('elevate', ['-Action', 'RemoveException', '-File', id]);
+      if (r.code === 0) record('settings', 'info', { action: 'exception-removed', id });
+      return { ok: r.code === 0, declined: r.declined };
+    }
+    case 'defender-allow-remove': {
+      const kind = args.kind === 'cfa' ? 'cfa' : args.kind === 'asr' ? 'asr' : null; const file = String(args.file || '');
+      if (!kind || !/^[a-z]:\\/i.test(file)) throw new Error('bad-args');
+      const r = await runElevated('elevate', ['-Action', 'RemoveDefenderAllow', '-Kind', kind, '-File', file]);
+      return { ok: r.code === 0, declined: r.declined };
+    }
+    case 'settings-get': return pickSettings();
+    case 'settings-set': return setSettings(args || {});
     case 'delete-quarantined': quarantine.remove(args.id); return { ok: true };
     case 'harden': return runElevated('harden', ['-Mode', 'Apply', '-UserHome', process.env.USERPROFILE, '-LocalAppData', process.env.LOCALAPPDATA, '-ProtectFolders', (settings.protectFolders || []).join('|')]);
     case 'unharden': return runElevated('harden', ['-Mode', 'Restore', '-UserHome', process.env.USERPROFILE, '-LocalAppData', process.env.LOCALAPPDATA]);
@@ -396,8 +459,8 @@ async function main() {
   setTimeout(() => browserWatch().catch(() => {}), 90000);
   setInterval(() => browserWatch().catch(() => {}), 30 * 60000);
   // Outdated programs: first check a few minutes after start, then twice a day (never in the middle of a game).
-  setTimeout(() => whenFree(() => updater.check()), 4 * 60000);
-  setInterval(() => whenFree(() => updater.check()), 12 * 3600 * 1000);
+  setTimeout(() => { if (settings.updatesAuto !== false) whenFree(() => updater.check()); }, 4 * 60000);
+  setInterval(() => { if (settings.updatesAuto !== false) whenFree(() => updater.check()); }, 12 * 3600 * 1000);
   setInterval(tailSystemEvents, 2000);
   watchDefender();
   const beat = () => writeJson(path.join(DATA_DIR, 'agent-heartbeat.json'), { pid: process.pid, time: new Date().toISOString(), version: VERSION });

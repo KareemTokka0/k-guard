@@ -11,6 +11,7 @@
 const fs = require('fs');
 const path = require('path');
 const { threats, lower, DATA_DIR, ROOT, ENGINE, readJson, writeJson } = require('./core');
+const exceptions = require('./exceptions');
 
 const arr = (x) => (x == null ? [] : Array.isArray(x) ? x : [x]);
 const CONF = readJson(path.join(ENGINE, 'data', 'netguard.json'), { groups: [] });
@@ -316,6 +317,7 @@ function createNetGuard({ worker, log, firewall, now, options } = {}) {
         const pe = pids.get(it.pid);
         if (!pe || !pe.info) continue;
         it.path = pe.info.path; it.key = lower(it.path) + '|' + it.ip;
+        if (!decided.has(it.key) && exceptions.has('net', { path: it.path })) { setDecision(it.key, 'allow'); continue; } // the user unblocked it (UAC)
         if (!decided.has(it.key)) undecided.push(it);
       }
       if (undecided.some((it) => !dns.has(it.ip)) && clock() - dnsAt > 3000) await refreshDns();

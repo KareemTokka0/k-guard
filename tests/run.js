@@ -8,6 +8,7 @@ const { spawn } = require('child_process');
 process.env.KG_DATA = path.join(os.tmpdir(), 'kguard-unit-' + process.pid);
 process.env.KG_PORT = '17668';
 process.env.KG_TEST_ANSWER = 'block';
+process.env.KG_EXCEPTIONS = path.join(os.tmpdir(), 'kguard-exc-' + process.pid + '.json');
 
 const ROOT = path.resolve(__dirname, '..');
 const results = [];
@@ -396,6 +397,23 @@ const liveAgent = () => {
     assert(ra.status === 'done' && Array.isArray(ra.threats) && ra.threats.length === 0, 'empty {} threats not normalised');
     await sleep(5); assert(s.status().running && s.status().running.type === 'custom', 'queue did not move');
     release.shift()(true); await b.done; assert(!s.status().running, 'still running');
+  });
+  await t('exceptions: admin list matched by path or hash and by kind only; dashboard cannot loosen settings', async () => {
+    const ex = require('../engine/lib/exceptions');
+    fs.writeFileSync(process.env.KG_EXCEPTIONS, '\uFEFF' + JSON.stringify([{ id: 'a1', kind: 'net', path: 'C:\\Tools\\obs\\obs64.exe' }, { id: 'a2', kind: 'process', sha256: 'ABC123' }, { id: 'a3', kind: 'evil', path: 'C:\\x.exe' }]));
+    assert(ex.has('net', { path: 'c:\\tools\\OBS\\obs64.exe' }), 'path match is case-insensitive');
+    assert(!ex.has('cam', { path: 'C:\\Tools\\obs\\obs64.exe' }), 'kind leaks');
+    assert(ex.has('process', { path: 'D:\\renamed.exe', sha256: 'abc123' }), 'hash match');
+    assert(!ex.has('evil', { path: 'C:\\x.exe' }) && ex.list().length === 2, 'unknown kind accepted');
+    fs.rmSync(process.env.KG_EXCEPTIONS, { force: true });
+    assert(!ex.has('net', { path: 'C:\\Tools\\obs\\obs64.exe' }), 'cache kept a deleted list');
+    for (const bad of [{ mode: 'audit' }, { quarantineCritical: false }, { allowNeedsAdmin: false }, { watchDownloads: [] }]) {
+      let refused = false; try { await agent.action('settings-set', bad); } catch (e) { refused = /setting-needs-admin/.test(e.message); }
+      assert(refused, 'loosened without admin: ' + JSON.stringify(bad));
+    }
+    const s = await agent.action('settings-set', { usbDefenderScan: false, updIgnore: ['Google.Chrome'] });
+    assert(s.usbDefenderScan === false && s.updIgnore[0] === 'Google.Chrome', 'safe setting not saved');
+    await agent.action('settings-set', { usbDefenderScan: true, updIgnore: [] });
   });
   await t('password guard: Microsoft PC Manager (Store app) may read browser keys; fakes and script hosts may not', () => {
     const { microsoftReader } = require('../engine/system');

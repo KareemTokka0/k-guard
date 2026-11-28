@@ -12,6 +12,7 @@ const { readZone, sourceRisk } = require('./reputation');
 const { urgent } = require('./ps');
 const quarantine = require('./quarantine');
 const decide = require('./decide');
+const exceptions = require('./exceptions');
 
 const EXEC = new Set(threats.executableExtensions);
 const TEMP_DL = /\.(crdownload|part|partial|download|tmp|opdownload)$/i;
@@ -46,6 +47,7 @@ const seenDownloads = new Map();
 async function onDownload(file) {
   const name = path.basename(file);
   if (TEMP_DL.test(name)) return;
+  if (exceptions.has('file', { path: file })) return; // the user made an exception (UAC)
   let st; try { st = fs.statSync(file); } catch { return; }
   if (!st.isFile()) return;
   const key = file + '|' + st.size + '|' + st.mtimeMs;
@@ -57,12 +59,20 @@ async function onDownload(file) {
   if (EXEC.has(lower(path.extname(name)))) return inspectProgram(file);
 }
 
+// Quarantine, unless the user made an exception for this file (admin-only list): then it is only logged.
+async function qput(file, reason) {
+  let sha = null;
+  if (exceptions.list().some((x) => x.kind === 'file' && x.sha256)) { try { sha = await require('./core').sha256File(file); } catch { } }
+  if (exceptions.has('file', { path: file, sha256: sha })) { record('download', 'info', { action: 'excepted', file, reason }); return null; }
+  return quarantine.put(file, reason);
+}
+
 async function inspectArchive(file) {
   const r = await analyzeArchive(file, { checkSignatures: true, worker: urgent });
   const brief = { file, name: r.name, verdict: r.verdict, score: r.score, entries: r.entries, source: r.source, signals: r.signals.map((s) => ({ code: s.code, weight: s.weight, ar: s.ar, detail: s.detail })) };
   if (r.verdict === 'clean' || r.verdict === 'info') { record('download', 'info', { action: 'checked', ...brief }); return r; }
   if (r.verdict === 'critical' && settings.quarantineCritical && settings.mode !== 'audit') {
-    const q = await quarantine.put(file, 'archive:' + r.signals.map((s) => s.code).join(','));
+    const q = await qput(file, 'archive:' + r.signals.map((s) => s.code).join(','));
     const ev = record('download', 'critical', { action: q ? 'quarantined' : 'quarantine-failed', quarantineId: q && q.id, ...brief });
     bus.emit('alert', { kind: 'download', event: ev, title: 'K Guard عزل ملف خطير', body: `${r.name}: ${topReason(r)}` });
     showInfo({
@@ -93,7 +103,7 @@ async function inspectProgram(file) {
   const brief = { file, name: path.basename(file), verdict, score, source: zone, signature: sig && sig.status, signer: sig && sig.signer, signals: reasons };
   if (verdict === 'info') { record('download', 'info', { action: 'checked', ...brief }); return brief; }
   if (verdict === 'critical' && settings.mode !== 'audit') {
-    const q = await quarantine.put(file, 'program:' + reasons.map((s) => s.code).join(','));
+    const q = await qput(file, 'program:' + reasons.map((s) => s.code).join(','));
     const ev = record('download', 'critical', { action: q ? 'quarantined' : 'quarantine-failed', quarantineId: q && q.id, ...brief });
     bus.emit('alert', { kind: 'download', event: ev, title: 'K Guard عزل برنامج خطير', body: `${brief.name}: ${reasons[0].ar}` });
     return brief;
@@ -109,6 +119,7 @@ function showInfo(alert) { decide.ask(alert).catch(() => {}); }
 async function onAppData(file) {
   const lf = lower(file);
   if (NOISY.some((r) => r.test(lf))) return;
+  if (exceptions.has('file', { path: file })) return;
   let st; try { st = fs.statSync(file); } catch { return; }
   if (!st.isFile()) return;
   const name = path.basename(file);
@@ -145,7 +156,7 @@ async function onAppData(file) {
   if (!severity) return;
   let action = 'reported';
   if (severity === 'critical' && settings.mode !== 'audit' && settings.quarantineCritical) {
-    const q = await quarantine.put(file, 'appdata:' + reasons.map((r) => r.code).join(','));
+    const q = await qput(file, 'appdata:' + reasons.map((r) => r.code).join(','));
     action = q ? 'quarantined' : 'quarantine-failed';
   }
   const ev = record('file', severity, { action, file, folder: dir, size: st.size, reasons });
