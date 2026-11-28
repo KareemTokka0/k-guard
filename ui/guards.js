@@ -14,7 +14,7 @@ const GUARDS = [
   { id: 'dl', name: 'حارس التنزيلات', icon: 'down', exc: 'file', ev: (e) => e.type === 'download' || e.type === 'file',
     st: () => 'on', sub: () => `بيراقب ${(gSettings ? gSettings.watchDownloads : status.watching || []).length} فولدر`,
     what: 'أي ملف مضغوط أو برنامج بينزل بيتفحص أول ما يوصل: بيبص جوه الملفات المضغوطة من غير ما يفتحها، وبيعرف الكراكات المزيّفة والملفات المتنكرة. الخطير بيتعزل قبل ما تفتحه.',
-    settings: () => `${row('الفولدرات المراقبة', (gSettings ? gSettings.watchDownloads : status.watching || []).map((d) => `<span class="path">${esc(d)}</span>`).join(''), `<div class="pathadd"><input id="gWatchAdd" dir="ltr" placeholder="D:\\Downloads"><button class="ghost small" id="gWatchBtn">ضيف فولدر</button></div>`)}
+    settings: () => `${row('الفولدرات المراقبة', (gSettings ? gSettings.watchDownloads : status.watching || []).map((d) => `<span class="path">${esc(d)}</span>`).join(''), `<button class="ghost small" id="gWatchBtn">${ic('plus', 'ic')} اختار فولدر</button>`)}
       ${row('عزل الملفات الخطيرة', 'الملف المؤكد إنه خبيث بيتنقل للعزل فورًا.', `<span class="st on">شغال</span>`)}` },
   { id: 'usb', name: 'حارس الفلاشات', icon: 'usb', ev: (e) => e.type === 'usb',
     st: () => 'on', sub: () => (gSettings && gSettings.usbDefenderScan === false ? 'بيدوّر على فيروس الاختصارات بس' : 'فيروس الاختصارات + فحص Defender'),
@@ -32,7 +32,7 @@ const GUARDS = [
       return `${row('محميين دايمًا من ويندوز', 'Documents، Pictures، Videos، Music، Desktop، Favorites. دول ويندوز بيحميهم لوحده ومش بيتشالوا.', '')}
       <div class="srow"><div><b>فولدرات إنت ضفتها</b><small>أي فولدر شغل مهم (مشاريع، صور العملاء، الحسابات). الملفات جوه الفولدر وكل الفولدرات اللي جواه بتتحمى. الطُعم بيتحط فيه خلال نص ساعة.</small>
         ${mine.length ? mine.map((d) => `<div class="exrow"><span class="path">${esc(d)}</span><button class="ghost small" data-unprotect="${esc(d)}">${ic('trash', 'ic')} شيل الحماية</button></div>`).join('') : '<div class="muted small">مفيش لسه.</div>'}</div></div>
-      <div class="pathadd"><input id="gProtectAdd" dir="ltr" placeholder="D:\\Work"><button class="primary small" id="gProtectBtn">${ic('plus', 'ic')} احمي الفولدر ده</button></div>
+      <div class="pathadd"><button class="primary" id="gProtectBtn">${ic('plus', 'ic')} اختار فولدر واحميه</button></div>
       ${defList('cfa', 'برامج مسموح لها تعدّل الفولدرات المحمية')}
       ${row('لو برنامج سليم اتمنع', 'هيوصلك إشعار من ويندوز، وفي سجل K Guard هتلاقي زرار "ده برنامج سليم، اسمح له" جنب المنع.', '')}`;
     } },
@@ -117,7 +117,7 @@ function drawGuard() {
   $('#dwBody').innerHTML = `<p class="what">${esc(g.what)}</p>
     ${g.settings() ? `<h3>الإعدادات</h3><div class="sgroup">${g.settings()}</div>` : ''}
     ${g.exc ? `<h3>الاستثناءات <span class="muted small">(${exc.length})</span></h3><div class="sgroup">${exc.length ? exc.map(excRow).join('') : '<div class="muted small pad">مفيش استثناءات. ده الأحسن.</div>'}
-      <div class="pathadd"><input id="dwExcPath" dir="ltr" placeholder="C:\\Program Files\\App\\app.exe"><button class="ghost small" id="dwExcAdd" data-kind="${g.exc}">${ic('plus', 'ic')} استثني برنامج</button></div></div>` : ''}
+      <div class="pathadd"><button class="ghost small" id="dwExcAdd" data-kind="${g.exc}">${ic('plus', 'ic')} اختار برنامج تستثنيه</button></div></div>` : ''}
     <h3>آخر حاجات عملها</h3><div class="feed" id="dwFeed"></div>`;
   renderFeed($('#dwFeed'), evs);
   bindDrawer();
@@ -163,15 +163,15 @@ function bindDrawer() {
   b.querySelectorAll('[data-gm]').forEach((c) => c.addEventListener('click', async () => { await act('game-mode', { minutes: Number(c.dataset.gm) }); toast(Number(c.dataset.gm) ? 'وضع الألعاب اشتغل' : 'وضع الألعاب اتقفل'); await refresh(); drawGuard(); }));
   b.querySelectorAll('[data-excrm]').forEach((c) => c.addEventListener('click', () => removeException(c.dataset.excrm)));
   b.querySelectorAll('[data-defrm]').forEach((c) => c.addEventListener('click', () => removeDefenderAllow(c.dataset.defrm, c.dataset.file)));
-  const add = $('#dwExcAdd'); if (add) add.addEventListener('click', () => addException(add.dataset.kind, $('#dwExcPath').value.trim(), add));
+  const add = $('#dwExcAdd'); if (add) add.addEventListener('click', async () => { const f = await pickPath('file', 'اختار البرنامج'); if (f) addException(add.dataset.kind, f, add); });
   const wb = $('#gWatchBtn'); if (wb) wb.addEventListener('click', async () => {
-    const d = $('#gWatchAdd').value.trim(); if (!d) return;
+    const d = await pickPath('folder', 'اختار فولدر تنزيلات K Guard يراقبه'); if (!d) return;
     try { gSettings = await act('settings-set', { watchDownloads: gSettings.watchDownloads.concat([d]) }); toast('الفولدر بقى متراقب'); drawGuard(); } catch (e) { toast(e.message === 'bad-path' ? 'الفولدر ده مش موجود' : 'ما اتضافش'); }
   });
   const h = $('#gHarden'); if (h) h.addEventListener('click', () => { closeGuard(); harden(); });
   const PERR = { 'bad-path': 'اكتب المسار الكامل زي D:\\Work', missing: 'الفولدر ده مش موجود', system: 'ده فولدر نظام أو درايف كامل: حمايته بتوقف البرامج نفسها' };
   const pb = $('#gProtectBtn'); if (pb) pb.addEventListener('click', async () => {
-    const d = $('#gProtectAdd').value.trim(); if (!d) { toast(PERR['bad-path']); return; }
+    const d = await pickPath('folder', 'اختار الفولدر اللي عاوز تحميه من الفدية'); if (!d) return;
     pb.disabled = true; pb.textContent = 'مستني موافقة ويندوز...';
     const r = await act('protect-folder-add', { folder: d }).catch((e) => ({ ok: false, error: e.message }));
     toast(r.ok ? 'الفولدر بقى محمي من الفدية' : r.declined ? 'الموافقة اتلغت' : (PERR[r.error] || 'ما اتحماش: ' + (r.error || '')));
@@ -210,7 +210,12 @@ $$('#protTabs .chip').forEach((c) => c.addEventListener('click', () => {
   $('#ptGuards').hidden = c.dataset.pt !== 'guards'; $('#ptExceptions').hidden = c.dataset.pt !== 'exceptions';
   if (c.dataset.pt === 'exceptions') { gExc = null; renderExceptions(); }
 }));
-$('#excAdd').addEventListener('click', () => addException($('#excKind').value, $('#excPath').value.trim(), $('#excAdd')));
+$('#excAdd').addEventListener('click', async () => { const f = await pickPath('file', 'اختار البرنامج أو الملف'); if (f) addException($('#excKind').value, f, $('#excAdd')); });
+// Windows' own chooser (the agent opens it); returns the path or null.
+async function pickPath(mode, title) {
+  try { const r = await act('pick', { mode, title }); if (r.busy) { toast('فيه شباك اختيار مفتوح بالفعل'); return null; } return r.path || null; }
+  catch { toast('ما قدرتش أفتح شباك الاختيار'); return null; }
+}
 
 // Browser shield state for the ring and the cards.
 act('browser-status').then((b) => { gBr = b; if (status) { renderLayers(); renderModules(); } }).catch(() => {});

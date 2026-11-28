@@ -427,6 +427,13 @@ const liveAgent = () => {
       let refused = false; try { await agent.action('settings-set', bad); } catch (e) { refused = /setting-needs-admin/.test(e.message); }
       assert(refused, 'loosened without admin: ' + JSON.stringify(bad));
     }
+    for (const bad of [{ notifyLevel: 'none' }, { decisionTimeout: 99999 }, { scheduledScan: 'hourly' }]) {
+      let refused = false; try { await agent.action('settings-set', bad); } catch (e) { refused = /bad-value/.test(e.message); }
+      assert(refused, 'odd value accepted: ' + JSON.stringify(bad));
+    }
+    const c = await agent.action('settings-set', { notifyLevel: 'critical', scheduledScan: 'daily', scanHour: 21, decisionTimeout: 60 });
+    assert(c.notifyLevel === 'critical' && c.scheduledScan === 'daily' && c.scanHour === 21 && c.decisionTimeout === 60, 'choices not saved');
+    await agent.action('settings-set', { notifyLevel: 'all', scheduledScan: 'weekly', scanHour: 14, decisionTimeout: 120 });
     const s = await agent.action('settings-set', { usbDefenderScan: false, updIgnore: ['Google.Chrome'] });
     assert(s.usbDefenderScan === false && s.updIgnore[0] === 'Google.Chrome', 'safe setting not saved');
     await agent.action('settings-set', { usbDefenderScan: true, updIgnore: [] });

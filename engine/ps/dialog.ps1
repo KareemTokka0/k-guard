@@ -63,7 +63,7 @@ $win = [Windows.Markup.XamlReader]::Parse($xaml)
 $get = { param($n) $win.FindName($n) }
 # K Guard's shield in the title bar and taskbar (the worker draws it once into the data folder).
 try {
-  $ico = Join-Path $env:LOCALAPPDATA 'K Guard\kguard-icon.png'
+  $ico = Join-Path $env:LOCALAPPDATA 'K Guard\kguard-icon2.png'
   if (Test-Path -LiteralPath $ico) { $win.Icon = [Windows.Media.Imaging.BitmapFrame]::Create((New-Object Uri $ico)) }
 } catch { }
 (& $get 'Title').Text = $a.title
