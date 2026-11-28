@@ -36,6 +36,7 @@ const USB = [{ drive: 'E:\\', label: 'KINGSTON', size: 31914983424, fs: 'FAT32',
   { code: 'USB_SHORTCUT_WORM', severity: 'critical', ar: 'اختصار (Work.lnk) مكان فولدر حقيقي متخبي بنفس الاسم: ده فيروس الاختصارات. لو فتحته الفيروس هيشتغل الأول' },
   { code: 'USB_SCRIPT', severity: 'critical', ar: 'سكريبت (x.vbs) متخبي في أول الفلاشة. ده مكان فيروس الاختصارات المعتاد' },
   { code: 'USB_HIDDEN_DATA', severity: 'warn', ar: '1 فولدر بتوعك اتخبوا (Work). التنضيف هيرجّعهم ظاهرين زي ما كانوا' }], clean: { quarantine: [], unhide: [] } }];
+const prevSettings = { mode: 'strict', decisionTimeout: 120, allowDelay: 8, quarantineCritical: true, removeMaliciousPersistence: true, gameModeAuto: true, usbDefenderScan: true, updatesAuto: true, updIgnore: [], watchDownloads: ['C:\\Users\\demo\\Downloads', 'C:\\Users\\demo\\Desktop'], extraScanFolders: [], protectFolders: ['D:\\P R O'], keptCracked: ['D:\\temp\\New folder0\\New folder'] };
 let scanSim = null;
 const scanView = () => scanSim && { ...scanSim, seconds: Math.round((Date.now() - scanSim.t0) / 1000) };
 
@@ -63,6 +64,14 @@ async function action(name, a = {}) {
     case 'updates': return updater.last();
     case 'updates-check': return updater.check();
     case 'update-app': return { ok: false, code: 'preview' }; // never installs anything from the preview
+    case 'settings-get': return prevSettings;
+    case 'settings-set': Object.assign(prevSettings, a); return prevSettings;
+    case 'exceptions': return { list: [{ id: 'e1', kind: 'net', path: 'C:\\Tools\\OBS\\obs64.exe', time: ago(900), note: 'unblock' }, { id: 'e2', kind: 'process', path: 'D:\\temp\\New folder0\\New folder\\PES2021\\PES2021.exe', time: ago(4000) }], kinds: {}, defender: { time: ago(5), asr: [], cfa: ['D:\\Games\\PES\\PES2021.exe'], folders: ['D:\\P R O'], exclusions: [] }, blocked, extensions: [{ id: 'adkaolfbgkflhejnjogonamedejblifh', time: ago(60) }] };
+    case 'exception-add': case 'exception-remove': case 'defender-allow-remove': return { ok: false, declined: true };
+    case 'apps-list': return [{ key: 'k1', name: 'WinRAR 7.01 (64-bit)', publisher: 'win.rar GmbH', version: '7.01.0', size: 9216, installDate: '2025-03-02', uninstallString: 'C:\\Program Files\\WinRAR\\uninstall.exe' }, { key: 'k2', name: 'Avast Secure Browser', publisher: 'Avast', version: '120.0', size: 512000, uninstallString: 'x' }, { key: 'k3', name: 'Microsoft Visual C++ 2015-2022 Redistributable (x64)', publisher: 'Microsoft Corporation', version: '14.51', protected: true }];
+    case 'app-uninstall': await new Promise((r) => setTimeout(r, 2500)); return { vendor: { ok: true, code: 0 }, leftovers: [{ kind: 'folder', path: 'C:\\Program Files\\Avast Software\\Browser', size: 52428800, confidence: 'high', why: 'فولدر التسطيب' }, { kind: 'regkey', path: 'HKCU\\Software\\AVAST Software\\Browser', confidence: 'high', why: 'إعدادات البرنامج' }, { kind: 'task', path: '\\AvastUpdateTaskMachineUA', confidence: 'high', why: 'مهمة تحديث بتشغّل exe من فولدر البرنامج' }, { kind: 'folder', path: 'C:\\Users\\demo\\AppData\\Local\\AVAST Software', confidence: 'medium', why: 'اسمه زي اسم الشركة' }] };
+    case 'app-clean': return { ok: false, declined: true };
+    case 'uninstall-backups': return [];
     case 'browser-status': { const b = require(path.join(LIB, 'browsers')); const ext = b.listExtensions(); return { shield: false, lockdown: false, extensions: ext.filter((x) => x.id !== b.UBOL_CHROME), shortcuts: [], time: new Date().toISOString() }; }
     case 'browser-shield': case 'trust-extension': return { ok: false, declined: true }; // the preview never changes policies
     case 'stats': return { stops: 4, checks: 37, downloads: 37, usb: 2, scans: 5, network: 1, days: Array.from({ length: 7 }, (_, i) => ({ date: new Date(Date.now() - (6 - i) * 86400000).toISOString().slice(0, 10), checks: [3, 8, 2, 6, 9, 4, 5][i], stops: [0, 1, 0, 0, 2, 0, 1][i] })) };
