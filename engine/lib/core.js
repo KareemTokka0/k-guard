@@ -6,7 +6,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { EventEmitter } = require('events');
 
-const VERSION = '0.2.0';
+const VERSION = '0.3.0';
 const ROOT = path.resolve(__dirname, '..', '..');
 const ENGINE = path.join(ROOT, 'engine');
 const DATA_DIR = process.env.KG_DATA || path.join(process.env.LOCALAPPDATA || os.homedir(), 'K Guard');

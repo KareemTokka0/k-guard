@@ -397,6 +397,19 @@ const liveAgent = () => {
     await sleep(5); assert(s.status().running && s.status().running.type === 'custom', 'queue did not move');
     release.shift()(true); await b.done; assert(!s.status().running, 'still running');
   });
+  await t('browser: planted extension, data-selling extension, trusted one, hijacked shortcut', () => {
+    const { judgeExtension, judgeShortcut } = require('../engine/lib/browsers');
+    const base = { id: 'a'.repeat(32), name: 'x', permissions: [], hosts: [], fromStore: true, unpacked: false };
+    assert(judgeExtension({ ...base, unpacked: true, fromStore: false }).severity === 'critical', 'unpacked');
+    assert(judgeExtension({ ...base, fromStore: false }).severity === 'danger', 'off-store');
+    assert(judgeExtension({ ...base, permissions: ['cookies'], hosts: ['<all_urls>'] }).severity === 'warn', 'powerful');
+    assert(judgeExtension({ ...base, permissions: ['storage'], hosts: ['https://example.com/*'] }).severity === 'ok', 'narrow');
+    assert(judgeExtension({ ...base, name: 'Avast Online Security & Privacy' }).reasons[0].code === 'EXT_DATA_SELLER', 'avast');
+    assert(judgeExtension({ ...base, unpacked: true, fromStore: false }, new Set([base.id])).severity === 'ok', 'trusted');
+    assert(judgeShortcut('x.lnk', 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', '--profile-directory=Default --load-extension=C:\\Users\\a\\AppData\\x').severity === 'critical', 'hijack');
+    assert(judgeShortcut('x.lnk', 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', '--profile-directory="Profile 1"') === null, 'normal shortcut');
+    assert(judgeShortcut('x.lnk', 'C:\\Games\\pes.exe', '--load-extension=x') === null, 'not a browser');
+  });
   await t('week stats count stops once and skip quarantine echoes', async () => {
     const r = await agent.action('stats');
     assert(Array.isArray(r.days) && r.days.length === 7 && typeof r.stops === 'number', 'shape');

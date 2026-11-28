@@ -3,161 +3,287 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
 <title>K Guard</title>
 <link rel="icon" href="icon.svg">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header class="top">
-  <div class="brand"><img src="icon.svg" alt="" width="34" height="34"><div><b>K Guard</b><small id="ver"></small></div></div>
-  <nav>
-    <button class="tab active" data-tab="home">الرئيسية</button>
-    <button class="tab" data-tab="events">السجل</button>
-    <button class="tab" data-tab="vault">الباسوردات</button>
-    <button class="tab" data-tab="network">الشبكة</button>
-    <button class="tab" data-tab="quarantine">العزل</button>
-    <button class="tab" data-tab="settings">الإعدادات</button>
-  </nav>
-</header>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></symbol>
+    <symbol id="i-scan" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5M11 7v4l2.5 2.5"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 4.5 6v5.5c0 4.6 3.1 8.4 7.5 9.5 4.4-1.1 7.5-4.9 7.5-9.5V6z"/><path d="m8.8 12 2.2 2.2 4.4-4.4"/></symbol>
+    <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="m11 12 9-9m-3 3 2.5 2.5M14.5 8.5 17 11"/></symbol>
+    <symbol id="i-net" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9S14.5 18.3 12 21c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/></symbol>
+    <symbol id="i-log" viewBox="0 0 24 24"><path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></symbol>
+    <symbol id="i-box" viewBox="0 0 24 24"><path d="M3.5 7.5 12 3l8.5 4.5v9L12 21l-8.5-4.5z"/><path d="M3.5 7.5 12 12l8.5-4.5M12 12v9"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
+    <symbol id="i-game" viewBox="0 0 24 24"><path d="M7 7h10a5 5 0 0 1 4.9 6l-.7 3.4a2.5 2.5 0 0 1-4.3 1.2L14.5 15h-5l-2.4 2.6a2.5 2.5 0 0 1-4.3-1.2L2.1 13A5 5 0 0 1 7 7z"/><path d="M7 10v4M5 12h4M15.5 11h.01M18 13h.01"/></symbol>
+    <symbol id="i-usb" viewBox="0 0 24 24"><path d="M9 2h6v6H9zM7 8h10v8a5 5 0 0 1-10 0z"/><path d="M11 4.5h.01M13 4.5h.01"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></symbol>
+    <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></symbol>
+    <symbol id="i-disk" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 15h18M7 18h.01"/></symbol>
+    <symbol id="i-cam" viewBox="0 0 24 24"><rect x="2.5" y="6" width="13" height="12" rx="2"/><path d="m15.5 10 6-3.5v11l-6-3.5"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></symbol>
+    <symbol id="i-flame" viewBox="0 0 24 24"><path d="M12 21a6 6 0 0 0 6-6c0-4-3-6-4-10-2 2-3 4-3 6-1-1-1.5-2-1.5-3C7 10 6 12.5 6 15a6 6 0 0 0 6 6z"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 20h16"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8M4 4v4h4M4 13a8 8 0 0 0 14.3 4.9L20 16m0 4v-4h-4"/></symbol>
+    <symbol id="i-browser" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3 9h18M6.5 6.5h.01M9 6.5h.01"/><path d="m9.5 14.5 2 2 3.5-3.5"/></symbol>
+    <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M3 3l18 18M10.6 5.1A9.8 9.8 0 0 1 12 5c5 0 8.5 4.5 9.5 7-.4 1-1.2 2.4-2.4 3.7M6.3 6.4C4.3 7.7 3 9.7 2.5 12c1 2.5 4.5 7 9.5 7 1.7 0 3.2-.5 4.5-1.2"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3 2 20h20z"/><path d="M12 10v4.5M12 17.5h.01"/></symbol>
+  </defs>
+</svg>
 
-<main>
-  <section id="home" class="page active">
-    <div class="hero" id="hero">
-      <div class="score"><svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="52" class="track"/><circle cx="60" cy="60" r="52" class="bar" id="scoreBar"/></svg><div><b id="score">--</b><small>من 100</small></div></div>
-      <div class="hero-text">
-        <h1 id="heroTitle">بيحمّل...</h1>
-        <p id="heroSub"></p>
-        <div class="hero-actions">
-          <button id="hardenBtn" class="primary">شغّل الحماية الكاملة</button>
-          <button id="scanBtn">افحص الجهاز دلوقتي</button>
+<div class="shell">
+  <aside class="side">
+    <div class="brand"><img src="icon.svg" alt="" width="36" height="36"><div><b>K Guard</b><small id="ver">بيحمّل...</small></div></div>
+    <nav aria-label="أقسام K Guard">
+      <button class="tab active" data-tab="home"><svg><use href="#i-home"/></svg><span>الرئيسية</span></button>
+      <button class="tab" data-tab="scanpage"><svg><use href="#i-scan"/></svg><span>الفحص</span><i class="pip" id="scanPip" hidden></i></button>
+      <button class="tab" data-tab="protection"><svg><use href="#i-shield"/></svg><span>الحماية</span><i class="nbadge" id="updCount"></i></button>
+      <button class="tab" data-tab="vault"><svg><use href="#i-key"/></svg><span>الباسوردات</span></button>
+      <button class="tab" data-tab="browser"><svg><use href="#i-browser"/></svg><span>المتصفح</span><i class="nbadge" id="brCount"></i></button>
+      <button class="tab" data-tab="network"><svg><use href="#i-net"/></svg><span>الشبكة</span></button>
+      <button class="tab" data-tab="events"><svg><use href="#i-log"/></svg><span>السجل</span></button>
+      <button class="tab" data-tab="quarantine"><svg><use href="#i-box"/></svg><span>العزل</span><i class="nbadge" id="qCount"></i></button>
+    </nav>
+    <div class="side-foot">
+      <button class="game" id="gameBtn" aria-pressed="false"><svg><use href="#i-game"/></svg><span><b>وضع الألعاب</b><small id="gameSub">تلقائي</small></span></button>
+      <button class="tab" data-tab="settings"><svg><use href="#i-gear"/></svg><span>الإعدادات</span></button>
+    </div>
+  </aside>
+
+  <main>
+    <!-- ================= HOME ================= -->
+    <section id="home" class="page active">
+      <div class="hero" id="hero" data-state="loading">
+        <div class="emblem" aria-hidden="true">
+          <svg viewBox="0 0 200 200" class="ring"><circle cx="100" cy="100" r="88" class="track"/><circle cx="100" cy="100" r="88" class="bar" id="scoreBar"/></svg>
+          <svg viewBox="0 0 24 24" class="shieldmark"><path d="M12 2.5 4 5.7v5.8c0 4.9 3.3 9 8 10 4.7-1 8-5.1 8-10V5.7z"/><path class="tick" d="m8.6 12 2.4 2.4 4.6-4.8"/></svg>
         </div>
-        <p class="hint" id="hardenHint">ويندوز هيطلب موافقة مدير الجهاز مرة واحدة.</p>
+        <div class="hero-main">
+          <span class="eyebrow" id="heroEyebrow">حالة الجهاز</span>
+          <h1 id="heroTitle">بيحمّل...</h1>
+          <p id="heroSub"></p>
+          <div class="hero-actions">
+            <button id="heroCta" class="primary big">افحص الجهاز</button>
+            <button id="scanBtn" class="ghost">اعمل كشف أمان سريع</button>
+            <button id="hardenBtn" class="ghost" hidden>شغّل الحماية الكاملة</button>
+          </div>
+          <p class="hint" id="hardenHint" hidden>ويندوز هيطلب موافقة مدير الجهاز مرة واحدة.</p>
+        </div>
+        <dl class="hero-facts">
+          <div><dt>درجة الأمان</dt><dd><b id="score">--</b><small>/100</small></dd></div>
+          <div><dt>آخر كشف</dt><dd id="factScan">--</dd></div>
+          <div><dt>تعريفات Defender</dt><dd id="factSigs">--</dd></div>
+          <div><dt>الوضع</dt><dd id="factMode">--</dd></div>
+        </dl>
       </div>
-    </div>
 
-    <h2>طبقات الحماية</h2>
-    <div class="layers" id="layers"></div>
-
-    <h2>محتاج انتباهك <span class="count" id="findCount"></span></h2>
-    <div id="findings" class="cards"></div>
-
-    <h2>تحديثات البرامج <span class="count" id="updCount"></span></h2>
-    <p class="muted">البرامج القديمة (المتصفح، WinRAR، 7-Zip، برامج الشات) هي أسهل باب للاختراق. K Guard بيسأل ويندوز (winget) عن التحديثات مرتين في اليوم، والتحديث بيحصل بس لما تدوس.</p>
-    <div class="vbar"><button id="updCheckBtn">دوّر على تحديثات دلوقتي</button> <span class="muted" id="updWhen"></span></div>
-    <div id="updList" class="cards"></div>
-
-    <h2>آخر حاجات حصلت</h2>
-    <div id="recent" class="feed"></div>
-  </section>
-
-  <section id="events" class="page">
-    <h2>سجل K Guard</h2>
-    <div class="filters"><label><input type="checkbox" id="showInfo"> اعرض الحاجات العادية كمان</label></div>
-    <div id="allEvents" class="feed"></div>
-  </section>
-
-  <section id="vault" class="page">
-    <h2>K Vault: خزنة الباسوردات</h2>
-    <p class="muted">الباسوردات بتتحفظ متشفّرة (AES-256) في ملف واحد على الجهاز ده بس، وبتتفتح بباسورد رئيسي واحد. K Guard عمره ما بيحفظ الباسورد الرئيسي ولا بيبعته لأي مكان.</p>
-
-    <div id="vCreate" class="card" hidden>
-      <h3>اعمل الخزنة</h3>
-      <p>اختار باسورد رئيسي طويل (12 حرف على الأقل، والأحسن جملة زي <span class="mono">قهوة الصبح مع البحر 2026</span>). <b>لو نسيته مفيش أي طريقة ترجّع الباسوردات</b>، فاكتبه في ورقة واحفظها في مكان آمن.</p>
-      <form id="vCreateForm" class="vform">
-        <input type="password" id="vNew1" placeholder="الباسورد الرئيسي" autocomplete="new-password" required>
-        <input type="password" id="vNew2" placeholder="اكتبه تاني" autocomplete="new-password" required>
-        <button class="primary">اعمل الخزنة</button>
-      </form>
-    </div>
-
-    <div id="vLocked" class="card" hidden>
-      <h3>الخزنة مقفولة</h3>
-      <form id="vUnlockForm" class="vform">
-        <input type="password" id="vMaster" placeholder="الباسورد الرئيسي" autocomplete="current-password" required>
-        <button class="primary">افتح</button>
-      </form>
-      <p class="hint" id="vWait"></p>
-    </div>
-
-    <div id="vOpen" hidden>
-      <div class="vbar">
-        <button id="vAddBtn" class="primary">+ باسورد جديد</button>
-        <button id="vCheckBtn">افحص لو اتسرّبت</button>
-        <label class="filebtn"><input type="file" id="vCsv" accept=".csv,text/csv" hidden><span>استورد من كروم (CSV)</span></label>
-        <button id="vLockBtn">اقفل الخزنة</button>
-        <input type="search" id="vSearch" placeholder="دوّر...">
+      <div class="week">
+        <div class="stat"><span class="k">اتمنع</span><b id="stStops">0</b><small>هجوم أو برنامج خطر في 7 أيام</small></div>
+        <div class="stat"><span class="k">اتفحص</span><b id="stChecks">0</b><small>ملف نزل على الجهاز</small></div>
+        <div class="stat"><span class="k">فلاشات</span><b id="stUsb">0</b><small>اتفحصت أول ما دخلت</small></div>
+        <div class="stat chart"><span class="k">آخر 7 أيام</span><div class="bars" id="stBars"></div></div>
       </div>
-      <div id="vSummary" class="vsum"></div>
-      <div id="vForm" class="card" hidden>
-        <h3 id="vFormTitle">باسورد جديد</h3>
-        <form id="vEntryForm" class="vgrid">
-          <input id="fSite" placeholder="اسم الموقع (مثلًا فيسبوك)">
-          <input id="fUrl" placeholder="الرابط https://..." dir="ltr">
-          <input id="fUser" placeholder="اسم المستخدم أو الإيميل" dir="ltr" autocomplete="off">
-          <div class="pwrow"><input id="fPass" placeholder="الباسورد" dir="ltr" autocomplete="off" required><button type="button" id="fGen" class="small">اعمل واحد قوي</button></div>
-          <textarea id="fNotes" placeholder="ملاحظات (اختياري)" rows="2"></textarea>
-          <div><button class="primary">احفظ</button> <button type="button" id="fCancel">إلغاء</button></div>
+
+      <div class="section-head"><h2>محتاج انتباهك <span class="count" id="findCount"></span></h2></div>
+      <div id="findings" class="cards"></div>
+
+      <div class="section-head"><h2>طبقات الحماية</h2><button class="link" data-goto="protection">كل الطبقات</button></div>
+      <div class="modules" id="modules"></div>
+
+      <div class="section-head"><h2>آخر حاجات حصلت</h2><button class="link" data-goto="events">السجل كله</button></div>
+      <div id="recent" class="feed"></div>
+    </section>
+
+    <!-- ================= SCAN ================= -->
+    <section id="scanpage" class="page">
+      <header class="page-head"><h1>الفحص</h1><p>Defender بيفحص الملفات، وK Guard بيقولك النتيجة بالعربي. الفحص بيشتغل في الخلفية، تقدر تقفل الصفحة.</p></header>
+      <div class="scan-modes" role="radiogroup" aria-label="نوع الفحص">
+        <button class="mode active" data-scan="quick" role="radio" aria-checked="true"><svg><use href="#i-bolt"/></svg><b>فحص سريع</b><small>الأماكن اللي البرامج الخبيثة بتستخبى فيها. 5 لـ 15 دقيقة</small></button>
+        <button class="mode" data-scan="full" role="radio" aria-checked="false"><svg><use href="#i-disk"/></svg><b>فحص كامل</b><small>كل ملف على الجهاز. ساعة أو أكتر</small></button>
+        <button class="mode" data-scan="custom" role="radio" aria-checked="false"><svg><use href="#i-file"/></svg><b>ملف أو فولدر</b><small>اختار مكان معيّن</small></button>
+      </div>
+      <div class="card scan-box" id="scanBox">
+        <div class="scan-visual" id="scanVisual"><svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="52" class="track"/><circle cx="60" cy="60" r="52" class="sweep"/></svg><div class="scan-center"><b id="scanTime">00:00</b><small id="scanState">جاهز</small></div></div>
+        <div class="scan-body">
+          <h2 id="scanTitle">فحص سريع</h2>
+          <p class="muted" id="scanDesc">بيفحص الذاكرة وأماكن التشغيل التلقائي والفولدرات اللي برامج السرقة بتستخدمها.</p>
+          <div class="pathrow" id="pathRow" hidden><input id="scanPath" dir="ltr" placeholder="D:\Downloads\file.zip" autocomplete="off"><span class="muted small">أو دوس كليك يمين على أي ملف أو فولدر واختار <b>افحص بـ K Guard</b></span></div>
+          <div class="hero-actions"><button class="primary big" id="scanGo">ابدأ الفحص</button></div>
+          <div id="scanResult"></div>
+        </div>
+      </div>
+      <div class="section-head"><h2><svg class="ic"><use href="#i-usb"/></svg> الفلاشات والكروت</h2></div>
+      <p class="muted">أي فلاشة تدخل الجهاز K Guard بيبص عليها فورًا، وبيدوّر على فيروس الاختصارات (اللي بيخبّي فولدراتك ويحط مكانها اختصارات) وبعدها Defender بيفحصها كلها. مفيش حاجة عليها بتتفتح.</p>
+      <div id="usbList" class="cards"></div>
+      <div class="section-head"><h2>آخر الفحوصات</h2></div>
+      <div id="scanHistory" class="feed"></div>
+    </section>
+
+    <!-- ================= PROTECTION ================= -->
+    <section id="protection" class="page">
+      <header class="page-head"><h1>الحماية</h1><p>كل طبقة شغالة لوحدها، ولو واحدة وقعت التانية بتمسك. اللون الأخضر يعني شغالة.</p></header>
+      <div class="layers" id="layers"></div>
+      <div class="section-head"><h2>تحديثات البرامج</h2><div class="inline"><span class="muted small" id="updWhen"></span> <button id="updCheckBtn" class="ghost small"><svg class="ic"><use href="#i-refresh"/></svg> دوّر دلوقتي</button></div></div>
+      <p class="muted">البرامج القديمة (المتصفح، WinRAR، 7-Zip، برامج الشات) هي أسهل باب للاختراق. K Guard بيسأل ويندوز عن التحديثات مرتين في اليوم، والتحديث بيحصل بس لما تدوس.</p>
+      <div id="updList" class="cards"></div>
+    </section>
+
+    <!-- ================= VAULT ================= -->
+    <section id="vault" class="page">
+      <header class="page-head"><h1>K Vault: خزنة الباسوردات</h1><p>الباسوردات بتتحفظ متشفّرة (AES-256) في ملف واحد على الجهاز ده بس، وبتتفتح بباسورد رئيسي واحد. K Guard عمره ما بيحفظ الباسورد الرئيسي ولا بيبعته لأي مكان.</p></header>
+
+      <div id="vCreate" class="card" hidden>
+        <h3>اعمل الخزنة</h3>
+        <p>اختار باسورد رئيسي طويل (12 حرف على الأقل، والأحسن جملة زي <span class="mono">قهوة الصبح مع البحر 2026</span>). <b>لو نسيته مفيش أي طريقة ترجّع الباسوردات</b>، فاكتبه في ورقة واحفظها في مكان آمن.</p>
+        <form id="vCreateForm" class="vform">
+          <input type="password" id="vNew1" placeholder="الباسورد الرئيسي" autocomplete="new-password" required>
+          <input type="password" id="vNew2" placeholder="اكتبه تاني" autocomplete="new-password" required>
+          <button class="primary">اعمل الخزنة</button>
         </form>
       </div>
-      <div id="vList" class="cards"></div>
-    </div>
 
-    <div class="card">
-      <h3>اقفل حفظ الباسوردات في كروم وإيدج</h3>
-      <p class="muted">برامج السرقة بتسحب الباسوردات المحفوظة في المتصفح في ثواني. بعد ما تنقلهم للخزنة: K Guard يقفل خاصية الحفظ في كروم وإيدج (بموافقة مدير مرة واحدة، عشان محدش يقدر يرجّعها)، وإنت تمسح الباسوردات القديمة من المتصفح بنفسك.</p>
-      <ol class="steps">
-        <li>كروم: افتح <span class="mono">chrome://password-manager/settings</span> ثم <b>Export passwords</b>، واحفظ الملف.</li>
-        <li>هنا: <b>استورد من كروم (CSV)</b> واختار الملف. بعدها <b>امسح ملف الـ CSV</b> فورًا (فيه كل الباسوردات مكشوفة).</li>
-        <li>كروم: من نفس الصفحة <b>Delete all Google Password Manager data</b>.</li>
-        <li>دوس الزرار ده، واقفل كروم وافتحه تاني.</li>
-      </ol>
-      <button id="lockBrowsersBtn">اقفل الحفظ في كروم وإيدج</button>
-    </div>
-  </section>
+      <div id="vLocked" class="card lockcard" hidden>
+        <svg class="bigic"><use href="#i-lock"/></svg>
+        <h3>الخزنة مقفولة</h3>
+        <form id="vUnlockForm" class="vform">
+          <input type="password" id="vMaster" placeholder="الباسورد الرئيسي" autocomplete="current-password" required>
+          <button class="primary">افتح</button>
+        </form>
+        <p class="hint" id="vWait"></p>
+      </div>
 
-  <section id="network" class="page">
-    <h2>الجدار الناري الذكي</h2>
-    <p class="muted">K Guard بيبص على كل برنامج بيكلم النت. لو برنامج (مش المتصفح ومش البرنامج الرسمي) حاول يبعت بيانات لبوت تليجرام أو webhook ديسكورد أو موقع رفع ملفات مجهول، بيتقتل ويتقفل عليه النت فورًا. ده بالظبط اللي برامج سرقة الباسوردات بتعمله.</p>
-    <div id="netStats" class="layers"></div>
-    <h3>برامج K Guard قفل عليها النت</h3>
-    <div id="netBlocked" class="cards"></div>
-    <details class="card"><summary><b>برامج استخدمت النت</b> <span class="muted" id="netSeenCount"></span></summary><div id="netSeen" class="feed"></div></details>
+      <div id="vOpen" hidden>
+        <div class="vbar">
+          <button id="vAddBtn" class="primary">+ باسورد جديد</button>
+          <button id="vCheckBtn" class="ghost">افحص لو اتسرّبت</button>
+          <label class="filebtn"><input type="file" id="vCsv" accept=".csv,text/csv" hidden><span>استورد من كروم (CSV)</span></label>
+          <button id="vLockBtn" class="ghost"><svg class="ic"><use href="#i-lock"/></svg> اقفل</button>
+          <input type="search" id="vSearch" placeholder="دوّر...">
+        </div>
+        <div id="vSummary" class="vsum"></div>
+        <div id="vForm" class="card" hidden>
+          <h3 id="vFormTitle">باسورد جديد</h3>
+          <form id="vEntryForm" class="vgrid">
+            <input id="fSite" placeholder="اسم الموقع (مثلًا فيسبوك)">
+            <input id="fUrl" placeholder="الرابط https://..." dir="ltr">
+            <input id="fUser" placeholder="اسم المستخدم أو الإيميل" dir="ltr" autocomplete="off">
+            <div class="pwrow"><input id="fPass" placeholder="الباسورد" dir="ltr" autocomplete="off" required><button type="button" id="fGen" class="small ghost">اعمل واحد قوي</button></div>
+            <textarea id="fNotes" placeholder="ملاحظات (اختياري)" rows="2"></textarea>
+            <div><button class="primary">احفظ</button> <button type="button" id="fCancel" class="ghost">إلغاء</button></div>
+          </form>
+        </div>
+        <div id="vList" class="cards"></div>
+      </div>
 
-    <h2>فحص الشبكة</h2>
-    <p class="muted">بيشوف الواي فاي متأمّن ولا لأ، والراوتر، والأجهزة اللي على شبكتك، والبورتات اللي جهازك فاتحها. فحص هادي: مش بيدخل على الراوتر ولا بيجرّب باسوردات.</p>
-    <button id="lanBtn" class="primary">افحص الشبكة</button>
-    <div id="lanInfo"></div>
-    <div id="lanFindings" class="cards"></div>
-    <div id="lanDevices"></div>
-  </section>
+      <div class="card">
+        <h3>اقفل حفظ الباسوردات في كروم وإيدج</h3>
+        <p class="muted">برامج السرقة بتسحب الباسوردات المحفوظة في المتصفح في ثواني. بعد ما تنقلهم للخزنة: K Guard يقفل خاصية الحفظ في كروم وإيدج (بموافقة مدير مرة واحدة، عشان محدش يقدر يرجّعها)، وإنت تمسح الباسوردات القديمة من المتصفح بنفسك.</p>
+        <ol class="steps">
+          <li>كروم: افتح <span class="mono">chrome://password-manager/settings</span> ثم <b>Export passwords</b>، واحفظ الملف.</li>
+          <li>هنا: <b>استورد من كروم (CSV)</b> واختار الملف. بعدها <b>امسح ملف الـ CSV</b> فورًا (فيه كل الباسوردات مكشوفة).</li>
+          <li>كروم: من نفس الصفحة <b>Delete all Google Password Manager data</b>.</li>
+          <li>دوس الزرار ده، واقفل كروم وافتحه تاني.</li>
+        </ol>
+        <button id="lockBrowsersBtn" class="ghost">اقفل الحفظ في كروم وإيدج</button>
+      </div>
+    </section>
 
-  <section id="quarantine" class="page">
-    <h2>الملفات المعزولة</h2>
-    <p class="muted">الملفات دي اتنقلت لمكان آمن ومش هتقدر تشتغل. الإرجاع محتاج موافقة مدير الجهاز.</p>
-    <div id="qList" class="cards"></div>
-  </section>
+    <!-- ================= BROWSER ================= -->
+    <section id="browser" class="page">
+      <header class="page-head"><h1>حماية المتصفح</h1><p>الإعلانات والتتبع والإضافات المزيّفة هي أسهل طريق لسرقة الحسابات. K Guard بيقفل الإعلانات وأدوات التتبع في كروم، وبيراجع كل إضافة متسطبة، وبيتأكد إن محدش لعب في اختصار المتصفح.</p></header>
+      <div class="card shield-card" id="shieldCard">
+        <span class="shield-ic"><svg><use href="#i-browser"/></svg></span>
+        <div class="shield-body">
+          <h3><svg class="ic"><use href="#i-eye-off"/></svg> مانع الإعلانات والتتبع</h3>
+          <p class="muted" id="shieldText">بيمنع الإعلانات، وأدوات التتبع اللي بتراقب المواقع اللي بتفتحها، والنوافذ المزعجة، ومواقع الإعلانات الخبيثة. بيستخدم <b>uBlock Origin Lite</b>: مفتوح المصدر ومجاني وما بيجمعش أي بيانات، وأخف من أي مانع إعلانات تاني. K Guard بيسطّبه في كروم ويثبّته بسياسة ويندوز، فمحدش (ولا برنامج خبيث) يقدر يشيله.</p>
+          <div class="hero-actions"><button class="primary" id="shieldBtn">شغّل مانع الإعلانات</button><span class="st" id="shieldSt"></span></div>
+          <p class="hint">ويندوز هيطلب موافقة مدير مرة واحدة. بعدها اقفل كروم وافتحه، والإضافة هتظهر لوحدها.</p>
+        </div>
+      </div>
+      <div class="layers" id="brLayers"></div>
+      <div class="section-head"><h2>الإضافات المتسطبة <span class="count" id="extCount"></span></h2><button class="ghost small" id="brRefresh"><svg class="ic"><use href="#i-refresh"/></svg> راجع تاني</button></div>
+      <p class="muted">الإضافة اللي تقدر تشوف كل المواقع تقدر تقرا اللي بتكتبه فيها. خلّي بس اللي إنت عارفه ومحتاجه. للمسح: افتح <span class="mono">chrome://extensions</span> ودوس Remove.</p>
+      <div id="extList" class="cards"></div>
+    </section>
 
-  <section id="settings" class="page">
-    <h2>الإعدادات</h2>
-    <div class="card">
-      <h3>وضع الحماية</h3>
-      <label class="radio"><input type="radio" name="mode" value="strict"> <b>صارم</b>: يجمّد البرامج المشبوهة ويسألك، ويقتل الهجمات المؤكدة فورًا (موصى به)</label>
-      <label class="radio"><input type="radio" name="mode" value="audit"> <b>مراقبة بس</b>: يسجّل من غير ما يمنع (محتاج موافقة مدير)</label>
-    </div>
-    <div class="card">
-      <h3>الفولدرات المحمية من برامج الفدية</h3>
-      <p id="protectList" class="mono"></p>
-      <h3>فولدرات التنزيلات المراقبة</h3>
-      <p id="watchList" class="mono"></p>
-    </div>
-    <div class="card">
-      <h3>رجوع الإعدادات</h3>
-      <p class="muted">بيرجّع إعدادات Defender وويندوز زي ما كانت قبل K Guard.</p>
-      <button id="unhardenBtn" class="danger-outline">رجّع الإعدادات القديمة</button>
-    </div>
-  </section>
-</main>
-<div id="toast" class="toast" hidden></div>
+    <!-- ================= NETWORK ================= -->
+    <section id="network" class="page">
+      <header class="page-head"><h1>الشبكة</h1><p>K Guard بيبص على كل برنامج بيكلم النت. لو برنامج (مش المتصفح ومش البرنامج الرسمي) حاول يبعت بيانات لبوت تليجرام أو webhook ديسكورد أو موقع رفع ملفات مجهول، بيتقتل ويتقفل عليه النت فورًا.</p></header>
+      <div id="netStats" class="layers"></div>
+      <div class="section-head"><h2>برامج K Guard قفل عليها النت</h2></div>
+      <div id="netBlocked" class="cards"></div>
+      <details class="card"><summary><b>برامج استخدمت النت</b> <span class="muted" id="netSeenCount"></span></summary><div id="netSeen" class="feed"></div></details>
+
+      <div class="section-head"><h2>فحص الشبكة</h2><button id="lanBtn" class="primary">افحص الشبكة</button></div>
+      <p class="muted">بيشوف الواي فاي متأمّن ولا لأ، والراوتر، والأجهزة اللي على شبكتك، والبورتات اللي جهازك فاتحها. فحص هادي: مش بيدخل على الراوتر ولا بيجرّب باسوردات.</p>
+      <div id="lanInfo"></div>
+      <div id="lanFindings" class="cards"></div>
+      <div id="lanDevices"></div>
+    </section>
+
+    <!-- ================= EVENTS ================= -->
+    <section id="events" class="page">
+      <header class="page-head"><h1>السجل</h1><p>كل حاجة K Guard شافها أو عملها، الأحدث فوق.</p></header>
+      <div class="chips" id="evFilter" role="radiogroup" aria-label="تصفية السجل">
+        <button class="chip active" data-f="important">المهم</button>
+        <button class="chip" data-f="all">الكل</button>
+        <button class="chip" data-f="download">التنزيلات</button>
+        <button class="chip" data-f="network">الشبكة</button>
+        <button class="chip" data-f="usb">الفلاشات</button>
+        <button class="chip" data-f="scan">الفحوصات</button>
+      </div>
+      <input type="checkbox" id="showInfo" hidden>
+      <div id="allEvents" class="feed timeline"></div>
+    </section>
+
+    <!-- ================= QUARANTINE ================= -->
+    <section id="quarantine" class="page">
+      <header class="page-head"><h1>العزل</h1><p>الملفات دي اتنقلت لمكان آمن ومش هتقدر تشتغل. الإرجاع محتاج موافقة مدير الجهاز.</p></header>
+      <div id="qList" class="cards"></div>
+    </section>
+
+    <!-- ================= SETTINGS ================= -->
+    <section id="settings" class="page">
+      <header class="page-head"><h1>الإعدادات</h1></header>
+      <div class="card">
+        <h3><svg class="ic"><use href="#i-game"/></svg> وضع الألعاب</h3>
+        <p class="muted">وانت بتلعب أو بتتفرج على حاجة شاشة كاملة، K Guard مش بيطلّعلك أي شباك. الحماية شغالة زي ما هي: أي هجوم بيتوقف، وأي برنامج محتاج قرار بيتمنع لحد ما تخلّص. لما تقفل اللعبة بيوصلك إشعار واحد بكل اللي حصل.</p>
+        <label class="switch"><input type="checkbox" id="gameAuto"><span></span> شغّله لوحده لما لعبة أو فيلم يبقى شاشة كاملة</label>
+        <div class="inline gap"><span>أو شغّله دلوقتي لمدة:</span> <button class="ghost small" data-game="60">ساعة</button> <button class="ghost small" data-game="180">3 ساعات</button> <button class="ghost small" data-game="0" id="gameOff" hidden>اقفله</button></div>
+      </div>
+      <div class="card">
+        <h3>وضع الحماية</h3>
+        <label class="radio"><input type="radio" name="mode" value="strict"> <b>صارم</b>: يجمّد البرامج المشبوهة ويسألك، ويقتل الهجمات المؤكدة فورًا (موصى به)</label>
+        <label class="radio"><input type="radio" name="mode" value="audit"> <b>مراقبة بس</b>: يسجّل من غير ما يمنع (محتاج موافقة مدير)</label>
+      </div>
+      <div class="card">
+        <h3>الشكل</h3>
+        <div class="chips" id="themePick"><button class="chip" data-theme="auto">زي ويندوز</button><button class="chip" data-theme="dark">غامق</button><button class="chip" data-theme="light">فاتح</button></div>
+        <h3>اللون</h3>
+        <div class="chips" id="accentPick"><button class="chip" data-accent="emerald"><i class="sw" style="background:#00b386"></i>زمردي</button><button class="chip" data-accent="orange"><i class="sw" style="background:#ff7a1a"></i>برتقالي</button><button class="chip" data-accent="gold"><i class="sw" style="background:#f2b705"></i>دهبي</button></div>
+      </div>
+      <div class="card">
+        <h3>الفولدرات المحمية من برامج الفدية</h3>
+        <p id="protectList" class="mono"></p>
+        <h3>فولدرات التنزيلات المراقبة</h3>
+        <p id="watchList" class="mono"></p>
+      </div>
+      <div class="card">
+        <h3>رجوع الإعدادات</h3>
+        <p class="muted">بيرجّع إعدادات Defender وويندوز زي ما كانت قبل K Guard.</p>
+        <button id="unhardenBtn" class="danger-outline">رجّع الإعدادات القديمة</button>
+      </div>
+      <p class="muted small credits">الخط: IBM Plex Sans Arabic (<a href="fonts/OFL.txt" target="_blank">رخصة OFL</a>).</p>
+    </section>
+  </main>
+</div>
+<div id="toast" class="toast" role="status" hidden></div>
 <script src="app.js"></script>
 <script src="vault.js"></script>
 </body>

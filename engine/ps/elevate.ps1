@@ -2,7 +2,8 @@
 #   -Action AllowFile -Kind asr|cfa -File <exact path>   let one program past an ASR rule or into protected folders
 #   -Action SetMode -Mode strict|audit                     protection mode, kept in admin-only %ProgramData%\K Guard\policy.json
 #   -Action BrowserLockdown                               turn off password saving in Chrome and Edge (HKLM policy)
-#   -Action Unblock -File <exact path>                     remove K Guard's outbound firewall block for one program
+#   -Action BrowserShield | BrowserShieldOff              force-install (or remove) uBlock Origin Lite in Chrome (HKLM policy)
+#   -Action Unblock -File <exact path>                   remove K Guard's outbound firewall block for one program
 param([string]$Action, [string]$Kind, [string]$File, [string]$Mode, [string]$Report = '')
 $ErrorActionPreference = 'Stop'
 $out = [ordered]@{ action = $Action; kind = $Kind; file = $File; mode = $Mode; steps = New-Object System.Collections.ArrayList }
@@ -29,6 +30,35 @@ try {
       Step 'policy' 'ok' "$k PasswordManagerEnabled=0"
     }
     Write-Audit ([ordered]@{ kind = 'browser-lockdown' })
+  } elseif ($Action -eq 'BrowserShield' -or $Action -eq 'BrowserShieldOff') {
+    # Ad and tracker blocker: uBlock Origin Lite, force-installed from the Chrome Web Store by machine policy (Chrome
+    # keeps it updated; the user and malware cannot remove it, only another admin-approved K Guard action can).
+    $id = 'ddkjiahejlhfcafbddmgiahcphecmpfh'; $val = "$id;https://clients2.google.com/service/update2/crx"
+    $k = 'HKLM:\SOFTWARE\Policies\Google\Chrome\ExtensionInstallForcelist'
+    if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }
+    $props = (Get-ItemProperty -Path $k).PSObject.Properties | Where-Object { $_.Name -match '^\d+$' }
+    $mine = @($props | Where-Object { "$($_.Value)" -like "$id;*" })
+    if ($Action -eq 'BrowserShield') {
+      if (-not $mine.Count) {
+        $n = 1; while ($props.Name -contains "$n") { $n++ }
+        New-ItemProperty -Path $k -Name "$n" -PropertyType String -Value $val -Force | Out-Null
+      }
+      Step 'chrome' 'ok' "uBlock Origin Lite forced ($k)"
+      Write-Audit ([ordered]@{ kind = 'browser-shield'; on = $true })
+    } else {
+      foreach ($p in $mine) { Remove-ItemProperty -Path $k -Name $p.Name -Force }
+      Step 'chrome' 'ok' 'uBlock Origin Lite policy removed'
+      Write-Audit ([ordered]@{ kind = 'browser-shield'; on = $false })
+    }
+  } elseif ($Action -eq 'TrustExtension') {
+    # $File carries the 32-letter extension ID the user said is theirs.
+    if ($File -notmatch '^[a-p]{32}$') { throw 'bad extension id' }
+    $tf = Join-Path $env:ProgramData 'K Guard\trusted-extensions.json'
+    $list = @(); if (Test-Path -LiteralPath $tf) { $list = @(Get-Content -LiteralPath $tf -Raw | ConvertFrom-Json) }
+    if (-not ($list | Where-Object { $_.id -eq $File })) { $list += [ordered]@{ id = $File; time = (Get-Date).ToString('o'); by = $env:USERNAME } }
+    ConvertTo-Json @($list) -Compress | Set-Content -LiteralPath $tf -Encoding UTF8
+    Step 'trust' 'ok' $File
+    Write-Audit ([ordered]@{ kind = 'trust-extension'; id = $File })
   } elseif ($Action -eq 'Unblock') {
     if (-not $File) { throw 'no file' }
     $rules = @(Get-NetFirewallRule -Group 'K Guard' -Direction Outbound -ErrorAction SilentlyContinue | Where-Object { ($_ | Get-NetFirewallApplicationFilter).Program -eq $File })
