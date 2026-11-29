@@ -154,7 +154,11 @@ const liveAgent = () => {
     try {
       const setup = path.join(zt, 'Setup.exe'), msb = path.join(stage, 'msbuild.exe');
       fxm.unsignedExe(setup); fxm.unsignedExe(msb);
-      const parent = spawn(setup, ['run', msb, '30000', '30000'], { stdio: 'ignore' });
+      let parent;
+      try { parent = spawn(setup, ['run', msb, '30000', '30000'], { stdio: 'ignore' }); } catch (e) {
+        if (e.code === 'EPERM') return 'Windows ASR blocked the stand-in Setup.exe before it started (K Guard hardening is on)';
+        throw e;
+      }
       // With K Guard installed, ASR's prevalence rule stops an unknown unsigned Setup.exe before it runs at all
       // (spawn EPERM). That is the stronger outcome; the chain-kill logic itself is then not reachable here.
       let spawnErr = null; parent.on('error', (e) => { spawnErr = e; });
