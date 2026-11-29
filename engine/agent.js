@@ -522,9 +522,15 @@ async function main() {
   // One agent only. The one started by the sign-in task may not answer process.kill(pid, 0) (Windows says EPERM),
   // which used to look like "dead", so the Start menu shortcut / "--open" started a second full agent with a second
   // tray icon, double guards and double notifications. EPERM means alive, and the dashboard port is a second check.
-  let alive = false;
-  if (other && other !== process.pid) { try { process.kill(other, 0); alive = true; } catch (e) { alive = e.code === 'EPERM'; } }
-  if (!alive) alive = await new Promise((res) => { const s = require('net').connect(PORT, '127.0.0.1'); const t = setTimeout(() => { s.destroy(); res(false); }, 800); s.on('connect', () => { clearTimeout(t); s.destroy(); res(true); }); s.on('error', () => { clearTimeout(t); res(false); }); });
+  // The dashboard port decides: a running agent always listens on it. The pid file alone is not enough: after a
+  // restart Windows may give that id to a system process, and EPERM then made a dead agent look alive (29 Nov:
+  // the agent refused to start). A pid that is ours and alive but not listening yet gets a few seconds to start.
+  const portOpen = () => new Promise((res) => { const s = require('net').connect(PORT, '127.0.0.1'); const t = setTimeout(() => { s.destroy(); res(false); }, 800); s.on('connect', () => { clearTimeout(t); s.destroy(); res(true); }); s.on('error', () => { clearTimeout(t); res(false); }); });
+  let alive = await portOpen();
+  if (!alive && other && other !== process.pid) {
+    let ours = false; try { process.kill(other, 0); ours = true; } catch { }
+    if (ours) { await new Promise((r) => setTimeout(r, 4000)); alive = await portOpen(); }
+  }
   if (alive && !process.argv.includes('--force')) {
     console.log('K Guard agent already running', other);
     // Ask the running agent to show its window (it owns the window process; this one is about to exit).
