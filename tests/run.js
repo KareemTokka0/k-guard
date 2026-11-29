@@ -171,8 +171,10 @@ const liveAgent = () => {
         throw started;
       }
       await sleep(1500);
-      const kids = require('../engine/lib/ps').arr(await urgent.call('tree', { pid: parent.pid }));
+      const kids = require('../engine/lib/ps').arr(await urgent.call('tree', { pid: parent.pid })).filter((k) => Number.isInteger(k)); // empty arrives as {}
       const childPid = kids.find((k) => k !== parent.pid);
+      const hardened = fs.existsSync(path.join(process.env.ProgramData || 'C:\\ProgramData', 'K Guard', 'profile-applied.txt'));
+      if (!childPid && hardened) { try { parent.kill(); } catch { } return 'the relocated msbuild child was stopped by Windows ASR before it ran (K Guard hardening is on)'; }
       assert(childPid, 'child did not start');
       const info = await urgent.call('proc', { pid: childPid });
       await pg.onProcess({ type: 'proc', ...info });
