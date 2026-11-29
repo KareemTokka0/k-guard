@@ -487,6 +487,14 @@ const liveAgent = () => {
     assert(!browserHelper('C:\\Users\\a\\AppData\\Local\\Temp\\setup.exe', g), 'Google-signed copy in Temp allowed');
     assert(!browserHelper('C:\\Program Files\\Google\\Chrome\\Application\\x.exe', { status: 'NotSigned' }), 'unsigned in Chrome folder allowed');
     assert(!browserHelper('C:\\Program Files\\Other\\tool.exe', g), 'Google-signed outside a browser folder allowed');
+    const { installedLocalStateReader: ls } = require('../engine/system');
+    const adobe = { status: 'Valid', signer: 'Adobe Inc.' }; const acro = 'C:\\Program Files\\Adobe\\Acrobat DC\\Acrobat\\Acrobat.exe';
+    const LS = 'C:\\Users\\a\\AppData\\Local\\Google\\Chrome\\User Data\\Local State';
+    assert(ls(acro, adobe, LS), 'Acrobat killed for reading Local State');
+    assert(!ls(acro, adobe, 'C:\\Users\\a\\AppData\\Local\\Google\\Chrome\\User Data\\Default\\Login Data'), 'Acrobat allowed to read saved passwords');
+    assert(!ls(acro, adobe, 'C:\\Users\\a\\AppData\\Local\\Google\\Chrome\\User Data\\Default\\Network\\Cookies'), 'Acrobat allowed to read cookies');
+    assert(!ls('C:\\Users\\a\\AppData\\Local\\Temp\\Acrobat.exe', adobe, LS), 'Adobe-signed copy in Temp allowed');
+    assert(!ls(acro, { status: 'NotSigned' }, LS), 'unsigned allowed');
   });
   await t('browser: planted extension, data-selling extension, trusted one, hijacked shortcut', () => {
     const { judgeExtension, judgeShortcut } = require('../engine/lib/browsers');
