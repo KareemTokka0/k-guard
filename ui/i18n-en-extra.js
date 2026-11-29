@@ -50,8 +50,24 @@
     'اختار برنامج تستثنيه': 'Choose a program to exclude', 'اختار فولدر واحميه ': 'Choose a folder to protect',
     'الفولدر بقى محمي من الفدية': 'The folder is now protected from ransomware', 'الفولدر بقى متراقب': 'The folder is now watched', 'اتحفظ': 'Saved'
   });
+  Object.assign(D.exact, {
+    'كل باسورد كان في كروم وقت السرقة لازم يتغيّر مرة. ابدأ بالمهمين: الإيميل، وبعده السوشيال، وبعده البنوك.': 'Every password that was in Chrome at the time of the theft must be changed once. Start with the important ones: e-mail, then social media, then banks.',
+    'حساب مهم: غيّره الأول': 'Important account: change it first', 'غيّره': 'Change it', 'غيّره تاني': 'Change again',
+    'غيّر الباسورد في 4 خطوات': 'Change the password in 4 steps', 'افتح صفحة التغيير': 'Open the change page',
+    'بتفتح في المتصفح. لو طلبت تسجيل دخول، سجّل الأول.': 'It opens in your browser. If it asks you to sign in, sign in first.',
+    'انسخ الباسورد القديم': 'Copy the old password', 'والزقه في خانة الباسورد الحالي.': 'and paste it in the current password box.',
+    'انسخ الباسورد الجديد': 'Copy the new password', 'والزقه في خانة الجديد (ومرة كمان للتأكيد).': 'and paste it in the new password box (and again to confirm).',
+    'اتغيّر في الموقع، احفظه في الخزنة': 'Changed on the site: save it in the vault',
+    'الحافظة بتتمسح لوحدها بعد 30 ثانية. ماتدوسش "احفظه" غير لما الموقع يقولك إن الباسورد اتغيّر.': 'The clipboard clears itself after 30 seconds. Only press "save" after the site confirms the password was changed.',
+    'كل الباسوردات اتغيّرت. برافو.': 'Every password has been changed. Well done.', 'الباسورد الجديد اتنسخ': 'New password copied'
+  });
   // Most specific first: patterns are tried in order.
   D.patterns.unshift(
+    ['^اتغيّر (\\d+) من (\\d+)$', '$1 of $2 changed'],
+    ['^محتاج يتغيّر \\((\\d+)\\)$', 'To change ($1)'],
+    ['^اتغيّر \\((\\d+)\\)$', 'Changed ($1)'],
+    ['^اتغيّر (.+)$', 'Changed $1'],
+    ['^(.+): الباسورد الجديد اتحفظ في الخزنة$', '$1: new password saved in the vault'],
     ['^نسخة (.+) • شغال من (.+)$', 'Version $1 • running since $2'],
     ['^نسخة (.+)$', 'Version $1'],
     ['^آخر مرة (.+)$', 'Last run $1'],

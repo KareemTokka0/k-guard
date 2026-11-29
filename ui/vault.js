@@ -25,32 +25,80 @@ async function vRefresh() {
   vRender();
 }
 
+// ---------- changing passwords ----------
+// Accounts that unlock other accounts or money come first: e-mail (password resets), social, banks and wallets.
+const KEY_SITES = [
+  [/(^|\.)(google|gmail|youtube)\./, 1], [/(^|\.)(live|outlook|hotmail|microsoft|office)\./, 1], [/(^|\.)(icloud|apple)\./, 1], [/(^|\.)yahoo\./, 1],
+  [/(^|\.)(facebook|instagram|whatsapp|meta|threads)\./, 2], [/(^|\.)(x|twitter|tiktok|linkedin|snapchat|telegram|discord)\./, 2],
+  [/bank|banque|cib|nbe|qnb|hsbc|alahli|misr|instapay|fawry|paypal|payoneer|binance|wallet|vodafone|etisalat|orange|we\.com\.eg/, 2],
+  [/(^|\.)(amazon|noon|jumia|aliexpress|github|godaddy|namecheap|hostinger|cpanel|adobe|steam|epicgames|playstation|xbox)\./, 3]
+];
+// Pages where each site changes a password. Others use the standard address /.well-known/change-password, which
+// sites that support it redirect to their own page (the site's home otherwise).
+const CHANGE_URLS = [
+  [/(^|\.)(google|gmail|youtube)\./, 'https://myaccount.google.com/signinoptions/password'],
+  [/(^|\.)(facebook|meta)\./, 'https://accountscenter.facebook.com/password_and_security/password/change'],
+  [/(^|\.)instagram\./, 'https://accountscenter.instagram.com/password_and_security/password/change'],
+  [/(^|\.)(live|outlook|hotmail|microsoft|office)\./, 'https://account.live.com/password/Change'],
+  [/(^|\.)(x|twitter)\./, 'https://x.com/settings/password'],
+  [/(^|\.)(apple|icloud)\./, 'https://account.apple.com/account/manage'],
+  [/(^|\.)linkedin\./, 'https://www.linkedin.com/mypreferences/d/change-password'],
+  [/(^|\.)github\./, 'https://github.com/settings/security'],
+  [/(^|\.)amazon\./, 'https://www.amazon.com/ax/account/manage'],
+  [/(^|\.)discord\./, 'https://discord.com/channels/@me'],
+  [/(^|\.)tiktok\./, 'https://www.tiktok.com/setting']
+];
+const hostOf = (u) => { try { return new URL(/^https?:\/\//i.test(u) ? u : 'https://' + u).hostname.toLowerCase(); } catch { return ''; } };
+function changeUrl(e) {
+  const h = hostOf(e.url) || hostOf(e.site); if (!h) return null;
+  const known = CHANGE_URLS.find(([re]) => re.test(h)); if (known) return known[1];
+  return `https://${h}/.well-known/change-password`;
+}
+const keyTier = (e) => { const h = hostOf(e.url) + ' ' + String(e.site || '').toLowerCase(); const k = KEY_SITES.find(([re]) => re.test(h)); return k ? k[1] : 9; };
+let vFilter = 'todo'; let vChanging = null; // { id, pw }
+
 function vRender() {
   const q = ($('#vSearch').value || '').trim().toLowerCase();
   const weak = new Map(vAudit.weak.map((w) => [w.id, w.reasons]));
   const reused = new Map(); for (const g of vAudit.reused) for (const id of g.ids) reused.set(id, g.count);
+  // Every password that was in Chrome before the theft (Oct 2026) was stolen, so each one needs a new password once.
+  const done = (e) => !!e.passwordChanged;
+  const changed = vEntries.filter(done).length;
   const breached = vEntries.filter((e) => e.breached > 0).length;
-  const unchecked = vEntries.filter((e) => e.breached == null).length;
-  $('#vSummary').innerHTML = `<span><b>${vEntries.length}</b> باسورد</span>` +
-    (breached ? `<span class="bad"><b>${breached}</b> اتسرّب قبل كده: غيّرهم فورًا</span>` : '') +
-    (reused.size ? `<span class="warnc"><b>${reused.size}</b> متكرر في أكتر من موقع</span>` : '') +
-    (weak.size ? `<span class="warnc"><b>${weak.size}</b> ضعيف</span>` : '') +
-    (unchecked ? `<span class="muted">${unchecked} لسه ما اتفحصش</span>` : '');
-  const list = vEntries.filter((e) => !q || (e.site + ' ' + e.username + ' ' + e.url).toLowerCase().includes(q));
-  // The most urgent first: leaked, then reused, then weak.
-  const rank = (e) => (e.breached > 0 ? 0 : reused.has(e.id) ? 1 : weak.has(e.id) ? 2 : 3);
+  const pct = vEntries.length ? Math.round((changed / vEntries.length) * 100) : 0;
+  $('#vSummary').innerHTML = `<div class="vprog"><div><b>اتغيّر ${changed} من ${vEntries.length}</b><small>كل باسورد كان في كروم وقت السرقة لازم يتغيّر مرة. ابدأ بالمهمين: الإيميل، وبعده السوشيال، وبعده البنوك.</small></div><div class="bar"><i style="width:${pct}%"></i></div></div>
+    <div class="chips" id="vFilter"><button class="chip ${vFilter === 'todo' ? 'active' : ''}" data-vf="todo">محتاج يتغيّر (${vEntries.length - changed})</button><button class="chip ${vFilter === 'done' ? 'active' : ''}" data-vf="done">اتغيّر (${changed})</button><button class="chip ${vFilter === 'all' ? 'active' : ''}" data-vf="all">الكل</button></div>` +
+    (breached ? `<span class="bad"><b>${breached}</b> متسرّب في اختراقات معروفة</span> ` : '') +
+    (reused.size ? `<span class="warnc"><b>${reused.size}</b> متكرر في أكتر من موقع</span> ` : '') +
+    (weak.size ? `<span class="warnc"><b>${weak.size}</b> ضعيف</span>` : '');
+  $$('#vFilter [data-vf]').forEach((c) => c.addEventListener('click', () => { vFilter = c.dataset.vf; vRender(); }));
+  const list = vEntries.filter((e) => (!q || (e.site + ' ' + e.username + ' ' + e.url).toLowerCase().includes(q)) && (vFilter === 'all' || (vFilter === 'done' ? done(e) : !done(e))));
+  // Most urgent first: important accounts, then leaked, reused, weak.
+  const rank = (e) => keyTier(e) * 10 + (e.breached > 0 ? 0 : reused.has(e.id) ? 1 : weak.has(e.id) ? 2 : 3);
   list.sort((a, b) => rank(a) - rank(b) || a.site.localeCompare(b.site));
-  if (!list.length) { $('#vList').innerHTML = `<div class="empty">${vEntries.length ? 'مفيش نتايج' : 'الخزنة فاضية. ضيف باسورد أو استورد من كروم.'}</div>`; return; }
+  if (!list.length) { $('#vList').innerHTML = `<div class="empty ${vFilter === 'todo' && vEntries.length ? 'good' : ''}">${!vEntries.length ? 'الخزنة فاضية. ضيف باسورد أو استورد من كروم.' : vFilter === 'todo' ? 'كل الباسوردات اتغيّرت. برافو.' : 'مفيش نتايج'}</div>`; return; }
   $('#vList').innerHTML = list.map((e) => {
     const tags = [];
+    if (done(e)) tags.push(`<span class="badge ok">اتغيّر ${when(e.passwordChanged)}</span>`);
+    else if (keyTier(e) <= 2) tags.push('<span class="badge critical">حساب مهم: غيّره الأول</span>');
     if (e.breached > 0) tags.push(`<span class="badge critical">اتسرّب ${e.breached.toLocaleString('ar-EG')} مرة</span>`);
     if (reused.has(e.id)) tags.push(`<span class="badge warn">متكرر في ${reused.get(e.id)} مواقع</span>`);
     if (weak.has(e.id)) tags.push(`<span class="badge warn">ضعيف: ${esc(weak.get(e.id).map((r) => WEAK[r] || r).join('، '))}</span>`);
     if (e.breached === 0) tags.push('<span class="badge ok">مش متسرّب</span>');
     const link = /^https?:\/\//i.test(e.url) ? `<a href="${esc(e.url)}" target="_blank" rel="noopener noreferrer" dir="ltr">${esc(e.url)}</a>` : esc(e.url);
-    return `<div class="finding ${e.breached > 0 ? 'critical' : reused.has(e.id) || weak.has(e.id) ? 'warn' : 'info'} vrow"><div class="vicon">${esc((e.site || '?').slice(0, 1).toUpperCase())}</div>
-      <div><b>${esc(e.site)}</b> <span class="mono">${esc(e.username)}</span><div class="path">${link}</div><div class="vtags">${tags.join(' ')}</div><div class="vpw mono" id="pw-${esc(e.id)}"></div></div>
-      <div class="vbtns"><button class="small primary" data-copy="${esc(e.id)}">انسخ الباسورد</button> <button class="small" data-copyu="${esc(e.id)}">انسخ اليوزر</button> <button class="small" data-show="${esc(e.id)}">اعرض</button> <button class="small" data-edit="${esc(e.id)}">عدّل</button> <button class="small danger-outline" data-del="${esc(e.id)}">امسح</button></div></div>`;
+    const chg = vChanging && vChanging.id === e.id;
+    const steps = chg ? `<div class="chgbox">
+        <b>غيّر الباسورد في 4 خطوات</b>
+        <ol>
+          <li><button class="small ghost" data-chopen="${esc(e.id)}">افتح صفحة التغيير</button> <span class="muted small">بتفتح في المتصفح. لو طلبت تسجيل دخول، سجّل الأول.</span></li>
+          <li><button class="small ghost" data-copy="${esc(e.id)}">انسخ الباسورد القديم</button> <span class="muted small">والزقه في خانة الباسورد الحالي.</span></li>
+          <li><button class="small primary" data-chnew="${esc(e.id)}">انسخ الباسورد الجديد</button> <span class="mono">${esc(vChanging.pw)}</span> <span class="muted small">والزقه في خانة الجديد (ومرة كمان للتأكيد).</span></li>
+          <li><button class="small primary" data-chsave="${esc(e.id)}">اتغيّر في الموقع، احفظه في الخزنة</button> <button class="small ghost" data-chcancel="1">إلغاء</button></li>
+        </ol>
+        <p class="hint">الحافظة بتتمسح لوحدها بعد 30 ثانية. ماتدوسش "احفظه" غير لما الموقع يقولك إن الباسورد اتغيّر.</p></div>` : '';
+    return `<div class="finding ${done(e) ? 'ok' : e.breached > 0 || keyTier(e) <= 2 ? 'critical' : reused.has(e.id) || weak.has(e.id) ? 'warn' : 'info'} vrow"><div class="vicon">${esc((e.site || '?').slice(0, 1).toUpperCase())}</div>
+      <div><b>${esc(e.site)}</b> <span class="mono">${esc(e.username)}</span><div class="path">${link}</div><div class="vtags">${tags.join(' ')}</div><div class="vpw mono" id="pw-${esc(e.id)}"></div>${steps}</div>
+      <div class="vbtns">${!chg && changeUrl(e) ? `<button class="small ${done(e) ? 'ghost' : 'primary'}" data-change="${esc(e.id)}">${done(e) ? 'غيّره تاني' : 'غيّره'}</button> ` : ''}<button class="small" data-copy="${esc(e.id)}">انسخ الباسورد</button> <button class="small" data-copyu="${esc(e.id)}">انسخ اليوزر</button> <button class="small" data-show="${esc(e.id)}">اعرض</button> <button class="small" data-edit="${esc(e.id)}">عدّل</button> <button class="small danger-outline" data-del="${esc(e.id)}">امسح</button></div></div>`;
   }).join('');
   const on = (sel, fn) => $('#vList').querySelectorAll(sel).forEach((b) => b.addEventListener('click', () => fn(b).catch((e) => { if (e.message === 'vault-locked') vRefresh(); toast(verr(e)); })));
   on('[data-copy]', async (b) => { const x = await vact('vault-get', { id: b.dataset.copy }); await copySecret(x.password); toast('الباسورد اتنسخ، وهيتمسح من الحافظة بعد 30 ثانية'); });
@@ -62,6 +110,24 @@ function vRender() {
     setTimeout(() => { el.textContent = ''; b.textContent = 'اعرض'; }, 20000);
   });
   on('[data-edit]', async (b) => { const x = await vact('vault-get', { id: b.dataset.edit }); openForm(x); });
+  // Change flow: a new strong password is made here, the site's change page opens in the browser, the user pastes
+  // old and new there, and only after the site confirms does the new one replace the old in the vault.
+  on('[data-change]', async (b) => {
+    const e = vEntries.find((x) => x.id === b.dataset.change);
+    const r = await act('vault-generate', { length: 20 });
+    vChanging = { id: e.id, pw: r.password };
+    vRender();
+    window.open(changeUrl(e), '_blank', 'noopener');
+  });
+  on('[data-chopen]', async (b) => { const e = vEntries.find((x) => x.id === b.dataset.chopen); window.open(changeUrl(e), '_blank', 'noopener'); });
+  on('[data-chnew]', async () => { await copySecret(vChanging.pw); toast('الباسورد الجديد اتنسخ'); });
+  on('[data-chcancel]', async () => { vChanging = null; vRender(); });
+  on('[data-chsave]', async (b) => {
+    const e = vEntries.find((x) => x.id === b.dataset.chsave);
+    if (!confirm(`الموقع قالك إن باسورد ${e.site} اتغيّر؟\nلو دوست "احفظه" قبل ما يتغيّر فعلًا، الباسورد اللي في الخزنة هيبقى غلط.`)) return;
+    await vact('vault-update', { id: e.id, patch: { password: vChanging.pw } });
+    vChanging = null; toast(`${e.site}: الباسورد الجديد اتحفظ في الخزنة`); vRefresh();
+  });
   on('[data-del]', async (b) => { const x = vEntries.find((e) => e.id === b.dataset.del); if (!confirm(`هتمسح باسورد ${x.site} (${x.username}) نهائي. تمام؟`)) return; await vact('vault-remove', { id: x.id }); vRefresh(); });
 }
 

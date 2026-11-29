@@ -398,3 +398,16 @@ select { font: inherit; padding: 9px 12px; border: 1px solid var(--line-2); bord
 .sctl .chips { margin: 0; }
 .sctl .radio { margin: 0 0 0 10px; display: inline-flex; gap: 6px; align-items: center; }
 @media (max-width: 820px) { .setgrid { grid-template-columns: 1fr; } .setnav { position: static; display: flex; overflow-x: auto; } .srow { grid-template-columns: 1fr; } .sctl { justify-content: flex-start; } }
+
+/* K Vault: changing passwords */
+.vprog { display: grid; grid-template-columns: 1fr 260px; gap: 16px; align-items: center; background: var(--card); border: 1px solid var(--line); border-radius: var(--r); padding: 14px 18px; margin-bottom: 10px; width: 100%; }
+.vprog small { display: block; color: var(--muted); font-size: 13px; }
+.vprog .bar { margin: 0; height: 8px; }
+.vprog .bar i { display: block; height: 100%; background: var(--ok); border-radius: 8px; transition: width .4s; }
+.vsum { align-items: center; }
+.vsum .chips { margin: 0; }
+.chgbox { margin-top: 10px; padding: 12px 14px; border: 1px solid var(--brand); border-radius: 12px; background: var(--brand-soft); }
+.chgbox ol { margin: 8px 0 4px; padding-inline-start: 20px; display: grid; gap: 8px; }
+.chgbox li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.chgbox .mono { direction: ltr; background: var(--bg-2); padding: 2px 8px; border-radius: 6px; color: var(--ink); user-select: all; }
+@media (max-width: 820px) { .vprog { grid-template-columns: 1fr; } }
