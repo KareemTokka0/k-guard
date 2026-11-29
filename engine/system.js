@@ -58,6 +58,15 @@ function browserHelper(proc, sig) {
   if (SCRIPT_HOSTS.has(lower(path.basename(proc)))) return false;
   return TRUSTED_LOCATION.test(proc) && /\\(google\\chrome|microsoft\\edge|bravesoftware\\brave-browser|vivaldi|opera|mozilla firefox)[^\\]*\\/i.test(proc);
 }
+// Browser add-ons' companion programs (Adobe Acrobat, Zoom, Dropbox...) read "Local State" to find the user's
+// browser profiles. Allowed only for that file, only when signed by a known company and installed under Program
+// Files (admin-only), never a script host. Saved passwords and cookies stay off-limits to them.
+function installedLocalStateReader(proc, sig, file) {
+  if (!/\\local state$/i.test(String(file || ''))) return false;
+  if (!sig || sig.status !== 'Valid' || !TRUSTED_SIGNERS.test(sig.signer || '')) return false;
+  if (SCRIPT_HOSTS.has(lower(path.basename(proc)))) return false;
+  return /^c:\\program files( \(x86\))?\\/i.test(proc) && !/^c:\\program files\\k guard\\/i.test(proc);
+}
 async function onCredentialRead(d) {
   const obj = d.ObjectName || '';
   if (!CRED_FILES.some((r) => r.test(obj))) return;
@@ -75,7 +84,7 @@ async function onCredentialRead(d) {
   // A program signed by Microsoft running from Windows itself (backup, indexer) is allowed, but never a script
   // host or copy tool: "powershell Copy-Item ...\Login Data" is exactly what stealers do.
   let sig = null; try { sig = await urgent.call('sig', { path: proc }, 8000); } catch { }
-  if (microsoftReader(proc, sig) || browserHelper(proc, sig)) return;
+  if (microsoftReader(proc, sig) || browserHelper(proc, sig) || installedLocalStateReader(proc, sig, obj)) return;
   recentKills.set(pid, Date.now());
   let killed = []; try { killed = arr(await urgent.call('kill', { pid, tree: true })); } catch { }
   killed = killed.map((k) => (k && typeof k === 'object' ? (k.pid || k.Id || k.ProcessId || JSON.stringify(k)) : k));
@@ -353,4 +362,4 @@ function main() {
 }
 
 if (require.main === module) main();
-module.exports = { microsoftReader, browserHelper, onCredentialRead, onDefender, onCanaryTouch, CRED_FILES, log, _canaries: () => canaries, _setCanaries: (list) => { canaries = new Set(list.map(lower)); } };
+module.exports = { microsoftReader, browserHelper, installedLocalStateReader, onCredentialRead, onDefender, onCanaryTouch, CRED_FILES, log, _canaries: () => canaries, _setCanaries: (list) => { canaries = new Set(list.map(lower)); } };
