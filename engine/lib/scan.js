@@ -108,7 +108,10 @@ async function run(opts = {}) {
 
   const others = arr(p.avProducts).filter((a) => !/defender/i.test(a.name));
   if (others.length) add({ id: 'other-av', severity: 'danger', title: `برنامج حماية تاني متسطب (${others.map((a) => a.name).join('، ')})`, detail: 'طول ما فيه برنامج حماية تاني، Defender بيتقفل ومعاه قواعد ASR وحماية الفولدرات وحماية الشبكة. K Guard مبني على Defender.', fix: { by: 'user', ar: 'شيل البرنامج التاني من Settings ثم Apps' } });
-  if (d.realtime === false || d.mode !== 'Normal') add({ id: 'defender-off', severity: 'critical', title: 'حماية Defender الفورية مقفولة', detail: `وضع Defender الحالي: ${d.mode || 'مش معروف'}`, fix: { by: 'admin', ar: 'التسطيب الكامل بيشغّلها' } });
+  // Another antivirus installed (Avast, Kaspersky, McAfee...): Windows puts Defender in passive mode, and with it go
+  // ASR rules, protection from ransomware, network protection and Defender scans. K Guard's own guards keep working.
+  if (/passive|sxs/i.test(String(d.mode || ''))) add({ id: 'defender-passive', severity: 'danger', title: 'فيه برنامج حماية تاني متسطب، فـ Defender واقف على جنب', detail: 'لما يتسطب أي مضاد فيروسات تاني، ويندوز بيوقف Defender، ومعاه بتقف قواعد الحماية المتقدمة (ASR) والحماية من الفدية وحماية الشبكة وفحوصات Defender اللي K Guard بيستخدمها. حرّاس K Guard نفسهم (الباسوردات، الجدار الناري، الفلاشات، التنزيلات) شغالين عادي.', fix: { by: 'user', ar: 'اختار واحد: يا تشيل البرنامج التاني وK Guard يشغّل كل أسلحة ويندوز، يا تسيبه وتعرف إن الطبقات دي مقفولة' } });
+  else if (d.realtime === false || d.mode !== 'Normal') add({ id: 'defender-off', severity: 'critical', title: 'حماية Defender الفورية مقفولة', detail: `وضع Defender الحالي: ${d.mode || 'مش معروف'}`, fix: { by: 'admin', ar: 'التسطيب الكامل بيشغّلها' } });
   if (d.tamper === false) add({ id: 'tamper', severity: 'danger', title: 'حماية Defender من التلاعب مقفولة', detail: 'أي برنامج خبيث بصلاحيات مدير يقدر يقفل Defender.', fix: { by: 'user', ar: 'Windows Security ثم Virus & threat protection settings ثم Tamper Protection' } });
   if (typeof d.sigAgeDays === 'number' && d.sigAgeDays > 2) add({ id: 'sigs-old', severity: 'warn', title: `تعريفات Defender قديمة (${d.sigAgeDays} يوم)`, fix: { by: 'kguard', action: 'update-sigs', ar: 'K Guard يحدّثها' } });
 
