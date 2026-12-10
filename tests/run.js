@@ -186,6 +186,57 @@ const liveAgent = () => {
     x = await run([{ status: 200 }]);
     assert(x.r === 'started' && x.calls.join() === 'mp-scan,open-window' && !x.told.length, 'ok: ' + JSON.stringify(x));
   });
+  await t('Puppeteer Chrome: helpers ignored, a new TEMP profile only notifies, the real profile or a copy of it is still stopped', () => {
+    const CH = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
+    const NODE = { pid: 88801, ppid: 88800, name: 'node.exe', path: 'C:\\Program Files\\nodejs\\node.exe', cmdline: '"C:\\Program Files\\nodejs\\node.exe" siteaudit.js https://example.com' };
+    pg.procs.set(NODE.pid, NODE);
+    const fresh = fs.mkdtempSync(path.join(process.env.TEMP, 'puppeteer_dev_chrome_profile-'));
+    const copied = fs.mkdtempSync(path.join(process.env.TEMP, 'puppeteer_dev_chrome_profile-'));
+    fs.mkdirSync(path.join(copied, 'Default', 'Network'), { recursive: true });
+    const ck = path.join(copied, 'Default', 'Network', 'Cookies'); fs.writeFileSync(ck, 'x'); const old = new Date(Date.now() - 86400000); fs.utimesSync(ck, old, old);
+    const main = (udd) => '"' + CH + '" --enable-automation --remote-debugging-port=0 ' + (udd ? '--user-data-dir="' + udd + '" ' : '') + 'about:blank';
+    const as = (o) => pg.assess({ pid: 88802, ppid: NODE.pid, name: 'chrome.exe', path: CH, ...o });
+    try {
+      let r = as({ cmdline: main(fresh) });
+      assert(r.action === 'notify' && r.reasons[0].code === 'BROWSER_AUTOMATION', 'fresh profile: ' + JSON.stringify(r));
+      r = as({ cmdline: main(fresh.replace(/\\/g, '/')) });
+      assert(r.action === 'notify', 'forward slashes: ' + JSON.stringify(r.action));
+      r = as({ cmdline: main(copied) });
+      assert(r.action === 'ask' && r.reasons[0].code === 'BROWSER_DEBUG', 'copied profile: ' + JSON.stringify(r));
+      r = as({ cmdline: main(null) });
+      assert(r.action === 'ask' && r.reasons[0].code === 'BROWSER_DEBUG', 'real profile: ' + JSON.stringify(r));
+      r = as({ cmdline: main('D:\\work\\profile') });
+      assert(r.action === 'ask', 'profile outside TEMP');
+      // A renderer whose parent is not in the table yet: the main process is what gets judged.
+      r = pg.assess({ pid: 88803, ppid: 77777, name: 'chrome.exe', path: CH, cmdline: '"' + CH + '" --type=renderer --user-data-dir="' + fresh + '" --enable-automation --remote-debugging-port=0 --renderer-client-id=6' });
+      assert(!r.reasons.length && !r.action, 'renderer judged: ' + JSON.stringify(r));
+    } finally { pg.procs.delete(NODE.pid); fs.rmSync(fresh, { recursive: true, force: true }); fs.rmSync(copied, { recursive: true, force: true }); }
+  });
+  await t('a reused process id never pulls a new program into an old attack chain (no kill, no quarantine)', async () => {
+    // The table still holds a tainted program under an id Windows has since given to another one (here: this test).
+    const me = process.pid;
+    const stale = { pid: me, ppid: 4, name: 'ffmpeg.exe', path: 'C:\\Users\\a\\AppData\\Local\\K Downloader\\build\\ffmpeg.exe', cmdline: 'ffmpeg.exe', created: new Date(Date.now() - 3600000).toISOString(), taint: { root: me, why: 'ARCHIVE_EXEC' } };
+    pg.procs.set(me, stale);
+    const kid = { pid: 88810, ppid: me, name: 'powershell.exe', path: 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe', cmdline: 'powershell -w hidden -enc ' + 'A'.repeat(60) };
+    try {
+      assert(pg.assess(kid).action === 'kill', 'setup: the stale entry should taint');
+      assert(await pg.refreshLineage(kid) === true, 'stale entry not noticed');
+      assert(!pg.procs.get(me).taint && /node\.exe$/i.test(pg.procs.get(me).path), 'not replaced: ' + JSON.stringify(pg.procs.get(me)));
+      assert(pg.assess(kid).action !== 'kill', 'still killed after refresh');
+      // The same id still running the same program: the chain stands.
+      const live = await urgent.call('proc', { pid: me });
+      pg.procs.set(me, { ...live, taint: { root: me, why: 'ARCHIVE_EXEC' } });
+      assert(await pg.refreshLineage(kid) === false && pg.assess(kid).action === 'kill', 'real chain dropped');
+    } finally { pg.procs.delete(me); }
+  });
+  await t('the alert names who started the browser (node.exe and its script)', async () => {
+    pg.procs.set(88821, { pid: 88821, ppid: 88820, name: 'node.exe', path: 'C:\\Program Files\\nodejs\\node.exe', cmdline: 'node C:/Users/a/work/siteaudit.js --all' });
+    pg.procs.set(88822, { pid: 88822, ppid: 88821, name: 'chrome.exe', path: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', cmdline: 'chrome.exe' });
+    try {
+      const l = await pg.launcherOf({ pid: 88823, ppid: 88822 });
+      assert(l && l.name === 'node.exe' && l.script === 'siteaudit.js', JSON.stringify(l));
+    } finally { pg.procs.delete(88821); pg.procs.delete(88822); }
+  });
   await t('conhost: ConPTY terminals (VS Code, SSH) live, the hidden-command loader trick is killed', () => {
     const C = 'C:\\Windows\\System32\\conhost.exe';
     assert(A({ name: 'conhost.exe', path: C, cmdline: '\\??\\C:\\WINDOWS\\system32\\conhost.exe --headless --width 120 --height 30 --signal 0x9a0 --server 0x998' }) !== 'kill', 'ConPTY killed');

@@ -41,6 +41,58 @@ function lineage(pid, depth = 8) {
   return out;
 }
 function taintedAncestor(p) { return lineage(p.ppid).find((a) => a.taint); }
+const BROWSERS = ['chrome.exe', 'msedge.exe', 'brave.exe'];
+
+// --user-data-dir pointing at a new profile in TEMP. A copy of the real profile (what a stealer would drive) has
+// cookie or password files older than the launch: those keep the full rule.
+function throwawayProfile(cmdline) {
+  const m = String(cmdline || '').match(/--user-data-dir=(?:"([^"]+)"|(\S+))/i);
+  const dir = m && (m[1] || m[2]);
+  if (!dir || !TEMP || !lower(path.resolve(dir)).startsWith(TEMP + '\\')) return false;
+  for (const rel of ['Default\\Network\\Cookies', 'Default\\Cookies', 'Default\\Login Data', 'Local State']) {
+    try { const st = fs.statSync(path.join(dir, rel)); if (st.mtimeMs < Date.now() - 2 * 60000) return false; } catch { } // a copy keeps the original's time
+  }
+  return true;
+}
+
+// A process-table entry can be stale: the program ended and Windows gave its id to a new one whose start we did not
+// see. Before acting on a "tainted" ancestor, check each id still belongs to the same program; replace stale ones.
+async function refreshLineage(p) {
+  let cur = p; let changed = false;
+  for (let d = 0; d < 8; d++) {
+    const anc = procs.get(cur.ppid); if (!anc || anc.pid === cur.pid) break;
+    let live = null; try { live = await urgent.call('proc', { pid: anc.pid }, 5000); } catch { break; }
+    if (!live) { if (anc.taint) break; cur = anc; continue; } // ended: nothing to compare with
+    const otherPath = live.path && anc.path && lower(live.path) !== lower(anc.path);
+    const otherTime = live.created && anc.created && Math.abs(Date.parse(live.created) - Date.parse(anc.created)) > 3000;
+    if (otherPath || otherTime) {
+      record('engine', 'info', { message: 'procguard: stale parent entry replaced', pid: anc.pid, was: anc.path, now: live.path });
+      procs.set(anc.pid, { pid: live.pid, ppid: live.ppid, name: live.name, path: live.path, cmdline: live.cmdline, created: live.created });
+      changed = true; break;
+    }
+    if (anc.taint) break;
+    cur = anc;
+  }
+  return changed;
+}
+
+// Who started it, for the alert: the nearest ancestor that is not the browser itself, and the script it runs.
+async function launcherOf(p) {
+  let cur = p;
+  for (let d = 0; d < 6; d++) {
+    let par = procs.get(cur.ppid);
+    if (!par || !par.path) { try { const info = await urgent.call('proc', { pid: cur.ppid }, 4000); if (info) par = { ...(par || {}), ...info }; } catch { } }
+    if (!par || !(par.name || par.path)) return null;
+    const n = base(par.name || par.path);
+    if (!BROWSERS.includes(n) && n !== 'conhost.exe') {
+      const sm = String(par.cmdline || '').match(/([^\s"\\/]+\.(?:js|mjs|cjs|ts|py|ps1|bat|cmd|vbs))\b/i);
+      return { name: par.name || path.basename(par.path), path: par.path || null, script: sm ? sm[1] : null };
+    }
+    cur = par;
+  }
+  return null;
+}
+const launcherText = (l) => l && `اللي شغّله: ${l.name}${l.script ? ` (بيشغّل ${l.script})` : ''}${l.path ? ` من ${path.dirname(l.path)}` : ''}`;
 
 // Everything that makes a process suspicious, with Arabic explanations for the alert window.
 function assess(p) {
@@ -96,12 +148,20 @@ function assess(p) {
     reasons.push({ code: 'FORFILES_LAUNCH', ar: 'أداة forfiles بتستخدم عشان تشغّل برنامج بطريقة ملتوية، وده جزء معروف من حملة RenEngine' });
     action = action === 'kill' ? 'kill' : (tainted ? 'kill' : 'ask');
   }
-  if ((name === 'chrome.exe' || name === 'msedge.exe' || name === 'brave.exe') && /--remote-debugging-port|--remote-debugging-pipe/.test(cmd)) {
+  // Only the browser's main process: its own helpers (--type=renderer, gpu-process...) carry the same flags.
+  if (BROWSERS.includes(name) && /--remote-debugging-port|--remote-debugging-pipe/.test(cmd) && !/\s--type=/.test(cmd)) {
     const parent = procs.get(p.ppid);
     const pname = parent ? base(parent.name) : '';
-    if (!['chrome.exe', 'msedge.exe', 'explorer.exe', 'brave.exe'].includes(pname)) {
-      reasons.push({ code: 'BROWSER_DEBUG', ar: 'برنامج تاني فتح المتصفح بوضع "التحكم عن بعد"، ودي أشهر طريقة لسرقة الكوكيز والباسوردات من Chrome الجديد' });
-      action = tainted || (parent && inUserSpace(parent.path) && !isDevTool(parent)) ? 'kill' : (action || 'ask');
+    if (![...BROWSERS, 'explorer.exe'].includes(pname)) {
+      if (!tainted && throwawayProfile(p.cmdline)) {
+        // Test automation (Puppeteer, Playwright, Selenium) on a new, empty profile in TEMP: none of the user's
+        // cookies or passwords are in it, so tell, don't freeze. Stealers drive the REAL profile (or a copy of it).
+        reasons.push({ code: 'BROWSER_AUTOMATION', ar: 'برنامج فتح المتصفح بوضع التحكم الآلي على بروفايل جديد فاضي في Temp (زي أدوات اختبار المواقع). الكوكيز والباسوردات بتاعتك مش فيه، فـ K Guard سابه يشتغل' });
+        action = action || 'notify';
+      } else {
+        reasons.push({ code: 'BROWSER_DEBUG', ar: 'برنامج تاني فتح المتصفح بوضع "التحكم عن بعد"، ودي أشهر طريقة لسرقة الكوكيز والباسوردات من Chrome الجديد' });
+        action = tainted || (parent && inUserSpace(parent.path) && !isDevTool(parent)) ? 'kill' : (action || 'ask');
+      }
     }
   }
   if (tainted) {
@@ -131,7 +191,8 @@ async function onProcess(p) {
   if (!p.pid || ownPids.has(p.pid) || ownPids.has(p.ppid)) { if (ownPids.has(p.ppid)) ownPids.add(p.pid); return; }
   procs.set(p.pid, p);
   if (procs.size > MAX) { const first = procs.keys().next().value; procs.delete(first); }
-  const a = assess(p);
+  let a = assess(p);
+  if (a.tainted && a.reasons.length && await refreshLineage(p)) a = assess(p);
   if (!a.reasons.length) { if (a.tainted) p.taint = a.tainted.taint; return; }
   // Programs from archives, risky sites or cracks taint their whole family: if the user lets one run, any
   // system tool it starts later is judged as part of a possible attack chain.
@@ -139,10 +200,39 @@ async function onProcess(p) {
   else if (a.tainted) p.taint = a.tainted.taint;
 
   if (a.action === 'kill') return killChain(p, a);
+  if (a.action === 'notify') return notifyOnly(p, a);
   if (a.action === 'ask' || a.action === 'check') return askAbout(p, a);
 }
 
-async function sigOf(file) { try { return await urgent.call('sig', { path: file }, 10000); } catch { return { status: 'Unknown' }; } }
+// Puppeteer or a browser start dozens of processes of the same file at once: one signature check serves them all,
+// and a check that timed out is retried with more time instead of being read as "not signed".
+const sigCache = new Map(); const sigBusy = new Map();
+async function sigOf(file) {
+  let key = lower(file);
+  try { const st = fs.statSync(file); key += '|' + st.size + '|' + st.mtimeMs; } catch { }
+  const hit = sigCache.get(key); if (hit && Date.now() - hit.t < 30 * 60000) return hit.r;
+  if (sigBusy.has(key)) return sigBusy.get(key);
+  const job = (async () => {
+    for (const ms of [10000, 30000]) {
+      try { const r = await urgent.call('sig', { path: file }, ms); if (r && r.status && r.status !== 'UnknownError') { if (sigCache.size > 500) sigCache.clear(); sigCache.set(key, { r, t: Date.now() }); return r; } } catch { }
+    }
+    return { status: 'Unknown' };
+  })();
+  sigBusy.set(key, job);
+  try { return await job; } finally { sigBusy.delete(key); }
+}
+
+// Low risk, worth knowing: logged, one notification per profile folder, nothing frozen.
+const notified = new Set();
+async function notifyOnly(p, a) {
+  const l = await launcherOf(p);
+  const reasons = a.reasons.concat(l ? [{ code: 'LAUNCHED_BY', ar: launcherText(l) }] : []);
+  const m = String(p.cmdline || '').match(/--user-data-dir=(?:"([^"]+)"|(\S+))/i);
+  const k = lower((m && (m[1] || m[2])) || p.path || '');
+  record('process', 'warn', { action: 'notified', pid: p.pid, name: p.name, path: p.path, launcher: l, reasons });
+  if (notified.has(k)) return; notified.add(k); if (notified.size > 200) notified.clear();
+  bus.emit('alert', { kind: 'process', title: `${path.basename(p.path || p.name || '')} اتفتح بوضع التحكم الآلي`, body: (l ? launcherText(l) + '. ' : '') + 'على بروفايل جديد فاضي، فمفيش خطر على باسورداتك.' });
+}
 
 async function killChain(p, a) {
   // Kill from the start of the chain (the program that came out of the archive), not just the last link.
@@ -217,8 +307,11 @@ async function askAbout(p, a) {
   }
   const reasons = a.reasons.slice();
   if (sig.status === 'HashMismatch') reasons.push({ code: 'TAMPERED_SIGNATURE', ar: 'توقيع البرنامج متلعب فيه: حد عدّل برنامج أصلي وحط فيه حاجة' });
+  else if (sig.status === 'Unknown') reasons.push({ code: 'SIG_UNKNOWN', ar: 'K Guard مقدرش يتأكد من توقيع البرنامج دلوقتي (الجهاز كان مشغول)، فوقّفه احتياطي' });
   else if (!signedOk) reasons.push({ code: 'UNSIGNED', ar: 'البرنامج مش موقّع من أي شركة، فمفيش حد معروف مسؤول عنه' });
   else reasons.push({ code: 'SIGNED', ar: `البرنامج موقّع من ${sig.signer}، بس مصدره خطر` });
+  const launcher = await launcherOf(p).catch(() => null);
+  if (launcher) reasons.push({ code: 'LAUNCHED_BY', ar: launcherText(launcher) });
   if (audit) { record('process', 'warn', { action: 'audit', pid: p.pid, path: p.path, reasons, signature: sig.status }); return; }
 
   const answer = await decide.ask({
@@ -270,4 +363,4 @@ let stopped = false;
 function stop() { stopped = true; if (watcher) watcher.kill(); }
 function addOwnPid(pid) { if (pid) ownPids.add(pid); }
 
-module.exports = { start, stop, onProcess, assess, procs, addOwnPid, isArchiveTemp };
+module.exports = { start, stop, onProcess, assess, procs, addOwnPid, isArchiveTemp, throwawayProfile, refreshLineage, launcherOf };
