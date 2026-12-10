@@ -157,12 +157,51 @@ const LSASS_RULE = '9e6c4e1f-7d60-472f-ba1a-a39ef669e4b2';
 // Windows services Microsoft documents as harmless LSASS-rule noise. Named, so rundll32 comsvcs.dll MiniDump and
 // other LOLBin dumps of LSASS still show as real blocks.
 const LSASS_NOISE = new Set(['svchost.exe', 'wmiprvse.exe', 'taskhostw.exe', 'msmpeng.exe', 'mssense.exe', 'searchindexer.exe', 'searchprotocolhost.exe', 'nvcontainer.exe', 'csrss.exe', 'wininit.exe', 'services.exe', 'lsaiso.exe', 'smss.exe', 'sihost.exe', 'werfault.exe']);
+/* ---------- K family: K Downloader's official installers ---------- */
+const kfamily = require('./lib/kfamily');
+const KFAMILY_FILE = path.join(DATA_DIR, 'kfamily-trusted.json');
+const loadKf = () => { const j = readJson(KFAMILY_FILE, []); return Array.isArray(j) ? j : []; };
+// Verified installer -> ASR exclusion for that exact file, kept only while the file stays the same.
+async function trustInstaller(file, why) {
+  const v = await kfamily.verifyInstaller(file);
+  if (!v.ok) {
+    if (why === 'blocked') log('protection', 'warn', { action: 'asr-blocked', file, rule: 'kfamily', reasons: [{ code: 'KFAMILY_UNVERIFIED', ar: v.reason === 'checksum-differs' ? `ملف ${path.basename(file)} اسمه زي تسطيب K Downloader، بس بصمته مش زي النسخة الرسمية على GitHub، فـ K Guard ما سمحلوش` : `${path.basename(file)} مش موجود كنسخة رسمية على GitHub (نسخة تجريبية؟). لو إنت اللي عاملها اسمح له من سجل K Guard بموافقة مدير` }] });
+    return false;
+  }
+  const list = loadKf();
+  if (!list.some((x) => lower(x.file) === lower(file) && x.sha256 === v.sha256)) {
+    await runPs(['-NoProfile', '-Command', `Add-MpPreference -AttackSurfaceReductionOnlyExclusions ${psQuote(file)}`]);
+    writeJson(KFAMILY_FILE, list.filter((x) => lower(x.file) !== lower(file)).concat([{ file, sha256: v.sha256, version: v.version, time: new Date().toISOString() }]));
+    log('kfamily', why === 'blocked' ? 'warn' : 'info', { action: 'installer-trusted', file, version: v.version, reasons: [{ code: 'KFAMILY_OFFICIAL', ar: `اتأكدت إن ${path.basename(file)} هو K Downloader ${v.version} الرسمي (نفس البصمة المنشورة على GitHub)، فاتسمح له.${why === 'blocked' ? ' شغّل التسطيب تاني.' : ''}` }] });
+  }
+  return true;
+}
+// Every 15 minutes: K Downloader's own update downloads are verified before its updater runs them, and any trusted
+// installer that changed or is gone loses its exclusion.
+async function kfamilySweep() {
+  const inst = readJson(path.join(DATA_DIR, 'install.json'), {});
+  if (inst.localAppData) {
+    const dir = path.join(inst.localAppData, 'K Downloader', 'updates');
+    let names = []; try { names = fs.readdirSync(dir); } catch { }
+    for (const n of names) if (kfamily.INSTALLER.test(n)) await trustInstaller(path.join(dir, n), 'update').catch(() => {});
+  }
+  const keep = [];
+  for (const x of loadKf()) {
+    let sha = null; try { sha = await kfamily.sha256File(x.file); } catch { }
+    if (sha === x.sha256) { keep.push(x); continue; }
+    await runPs(['-NoProfile', '-Command', `Remove-MpPreference -AttackSurfaceReductionOnlyExclusions ${psQuote(x.file)}`]);
+  }
+  writeJson(KFAMILY_FILE, keep);
+}
 async function autoTrust(id, d) {
   // Event fields (Defender provider manifest): 1121 ASR block -> Path = the blocked file, Process Name = the
   // process that triggered it; 1123 CFA block -> Path = the protected file, Process Name = the program that tried to
   // change it. The program to allow is Path for ASR and Process Name for CFA.
   const file = (id === 1123 ? d['Process Name'] : d.Path) || '';
   if (!file || !fs.existsSync(file)) return;
+  // K Downloader's installer (same maker, not signed yet): let it through only when its checksum is the one the
+  // official GitHub release published for that version.
+  if (id === 1121 && kfamily.INSTALLER.test(path.basename(file))) { await trustInstaller(file, 'blocked'); return; }
   let sig = null; try { sig = await urgent.call('sig', { path: file }, 8000); } catch { }
   const signer = sig && sig.signer;
   const kind = id === 1121 ? 'asr' : 'cfa';
@@ -300,7 +339,12 @@ function startNetGuard() {
   const { Worker } = require('./lib/ps');
   const { createNetGuard } = require('./lib/netguard');
   const { createFirewall } = require('./lib/firewall');
-  const ng = createNetGuard({ worker: new Worker(), log, firewall: createFirewall() });
+  const worker = new Worker();
+  // K Downloader's own engine files (aria2, yt-dlp, ffmpeg, its node helper) talk to file hosts all day; they are
+  // allowed only when their checksum matches the official release's files.json.
+  const inst = readJson(path.join(DATA_DIR, 'install.json'), {});
+  const kd = kfamily.createTrust({ localAppData: inst.localAppData, readVersion: (p) => worker.call('version', { path: p }, 8000) });
+  const ng = createNetGuard({ worker, log, firewall: createFirewall(), options: { trust: (p) => kd.file(p).catch(() => false) } });
   setInterval(() => ng.tick().catch(() => {}), 4000);
   setInterval(() => { try { writeJson(NET_STATS, { time: new Date().toISOString(), ...ng.stats() }); ng.flush(); } catch { } }, 60000);
   return ng;
@@ -340,6 +384,8 @@ function main() {
   setInterval(() => fs.writeFileSync(HEART, new Date().toISOString()), 30000).unref;
   setInterval(() => keepProtections('periodic').catch(() => {}), 5 * 60000);
   setTimeout(() => exportDefenderLists().catch(() => {}), 50000);
+  setTimeout(() => kfamilySweep().catch(() => {}), 70000);
+  setInterval(() => kfamilySweep().catch(() => {}), 15 * 60000);
   setInterval(() => exportDefenderLists().catch(() => {}), 10 * 60000);
   setInterval(watchdog, 60000);
   // Keep the read-audit rule on the browser files (Chrome replaces "Local State" when it saves).

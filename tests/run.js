@@ -470,6 +470,42 @@ const liveAgent = () => {
     list = read(); assert(Array.isArray(list) && list.length === 1, 'single item not kept as an array: ' + JSON.stringify(list));
     fs.rmSync(dir, { recursive: true, force: true });
   });
+  await t('K family: K Downloader trusted by the checksums of its GitHub release, never by its name', async () => {
+    const kf = require('../engine/lib/kfamily');
+    const crypto = require('crypto'); const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kg-kf-'));
+    const inst = path.join(dir, 'K Downloader Setup 9.8.7.exe'); fs.writeFileSync(inst, 'official build');
+    const published = { 'https://github.com/KareemTokka0/k-downloader/releases/download/v9.8.7/latest.json': { version: '9.8.7', sha256: sha('official build') } };
+    const fetcher = async (u) => { if (!published[u]) throw new Error('404'); return published[u]; };
+    assert((await kf.verifyInstaller(inst, { fetcher })).ok, 'official installer refused');
+    const fake = path.join(dir, 'K-Downloader-Setup-9.8.7.exe'); fs.writeFileSync(fake, 'malware with the same name');
+    const r1 = await kf.verifyInstaller(fake, { fetcher }); assert(!r1.ok && r1.reason === 'checksum-differs', 'look-alike installer trusted: ' + r1.reason);
+    const odd = path.join(dir, 'K Downloader Setup 9.9.9.exe'); fs.writeFileSync(odd, 'x');
+    assert((await kf.verifyInstaller(odd, { fetcher })).reason === 'no-official-release', 'unreleased version trusted');
+    const other = path.join(dir, 'setup.exe'); fs.writeFileSync(other, 'official build');
+    assert((await kf.verifyInstaller(other, { fetcher })).reason === 'not-an-installer-name', 'any name accepted');
+    // Installed files and the extension folder against files.json.
+    const app = path.join(dir, 'Programs', 'K Downloader'); fs.mkdirSync(path.join(app, 'resources', 'bin'), { recursive: true }); fs.mkdirSync(path.join(app, 'resources', 'extension'), { recursive: true });
+    fs.writeFileSync(path.join(app, 'resources', 'bin', 'aria2c.exe'), 'aria'); fs.writeFileSync(path.join(app, 'resources', 'extension', 'manifest.json'), '{}');
+    published['https://github.com/KareemTokka0/k-downloader/releases/download/v9.8.7/files.json'] = { files: { 'resources/bin/aria2c.exe': sha('aria'), 'resources/extension/manifest.json': sha('{}') } };
+    const trust = kf.createTrust({ localAppData: dir, readVersion: async () => ({ product: '9.8.7' }), fetcher });
+    assert(await trust.file(path.join(app, 'resources', 'bin', 'aria2c.exe')), 'official engine file refused');
+    assert(await trust.folder(path.join(app, 'resources', 'extension')), 'official extension refused');
+    fs.writeFileSync(path.join(app, 'resources', 'bin', 'aria2c.exe'), 'swapped by malware');
+    assert(!(await trust.file(path.join(app, 'resources', 'bin', 'aria2c.exe'))), 'swapped engine file trusted');
+    fs.writeFileSync(path.join(app, 'resources', 'extension', 'evil.js'), 'steal()');
+    assert(!(await trust.folder(path.join(app, 'resources', 'extension'))), 'extension with an extra file trusted');
+    assert(!(await trust.file(path.join(dir, 'aria2c.exe'))), 'a file outside the install folder trusted');
+    const old = kf.createTrust({ localAppData: dir, readVersion: async () => ({ product: '3.12.1' }), fetcher });
+    assert(!(await old.file(path.join(app, 'resources', 'extension', 'manifest.json'))), 'a version without files.json trusted');
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  await t('crack names: "Loader.exe" is a crack mark, whisper\'s test-whisper-buffer-loader.exe is not', () => {
+    const c = require('../engine/lib/cracked');
+    assert(!c.nameSignal('test-whisper-buffer-loader.exe'), 'developer file flagged');
+    assert(!c.nameSignal('bootloader.bin'), 'bootloader flagged');
+    assert(c.nameSignal('Loader.exe') && c.nameSignal('GTA V Loader.exe'), 'crack loader missed');
+  });
   await t('password guard: Microsoft PC Manager (Store app) may read browser keys; fakes and script hosts may not', () => {
     const { microsoftReader } = require('../engine/system');
     const ms = { status: 'Valid', signer: 'Microsoft Corporation' };

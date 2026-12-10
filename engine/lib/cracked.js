@@ -20,7 +20,9 @@ const GROUP = /([-._[(]|^)(vitality|codex|skidrow|reloaded|plaza|empress|tenoke|
 const GROUP_STRONG = /(vitality|skidrow|empress|tenoke|razor1911|cpy|3dm|dodi|fitgirl|elamigos|xatab|igg-?games|steampunks|ali213|online-?fix)/i;
 const WAREZ_TAG = /\[(www\.)?[a-z0-9-]+\.(com|net|org|to|ws|ir|cc|xyz|site|games)\]|wifi4games|www\.[a-z0-9-]+\.(com|net|org)/i;
 // "keygen" but not ssh-keygen / gpg keygen tools that ship with Git, OpenSSH and GnuPG.
-const CRACK_WORD = /(^|[^a-z])(crack(ed)?|(?<!ssh-|gpg-|ssh_|ssl-)keygen|patch(ed)?[ ._-]?only|activator|kms(pico|auto)|loader|serial|unlocker|nocd|no-?cd|fix(ed)?[ ._-]?only)([^a-z]|$)/i;
+// "loader" only as the program's own name ("Loader.exe", "Game Loader.exe"): developer files such as
+// test-whisper-buffer-loader.exe or bootloader.bin are not cracks (whisper's CUDA build was flagged on 6 Dec).
+const CRACK_WORD = /(^|[^a-z])(crack(ed)?|(?<!ssh-|gpg-|ssh_|ssl-)keygen|patch(ed)?[ ._-]?only|activator|kms(pico|auto)|serial|unlocker|nocd|no-?cd|fix(ed)?[ ._-]?only)([^a-z]|$)|(^|[ ])loader(\.exe)?$/i;
 const DISABLE_AV = /(disable|turn[ ._-]?off|kill|remove|stop)[ ._-]*(windows[ ._-]*)?(defender|antivirus|anti-virus|security|av\b|smartscreen|firewall)|defender[ ._-]*(control|remover|off|disabler)|dcontrol|dfcontrol/i;
 
 // A Steam game folder outside any Steam library, carrying the file that lets it start without Steam.

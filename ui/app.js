@@ -147,7 +147,7 @@ function renderFindings() {
 }
 
 // ---------- events ----------
-const TYPE_IC = { process: 'bolt', download: 'down', file: 'file', persistence: 'refresh', credential: 'key', defender: 'shield', protection: 'shield', privacy: 'cam', ransomware: 'flame', network: 'net', usb: 'usb', scan: 'scan', vault: 'lock', quarantine: 'box', engine: 'gear', decision: 'game', updates: 'refresh', settings: 'gear', 'lan-scan': 'net', fix: 'check', browser: 'browser', uninstall: 'trash' };
+const TYPE_IC = { process: 'bolt', download: 'down', file: 'file', persistence: 'refresh', credential: 'key', defender: 'shield', protection: 'shield', privacy: 'cam', ransomware: 'flame', network: 'net', usb: 'usb', scan: 'scan', vault: 'lock', quarantine: 'box', engine: 'gear', decision: 'game', updates: 'refresh', settings: 'gear', 'lan-scan': 'net', fix: 'check', browser: 'browser', uninstall: 'trash', kfamily: 'check' };
 function important(e) { return (e.severity !== 'info' && e.type !== 'engine') || e.type === 'usb' || (e.type === 'scan' && e.action === 'defender-done'); }
 function describe(e) {
   const r = (e.reasons || e.signals || []).filter((x) => x && (x.weight == null || x.weight > 0))[0];
@@ -177,6 +177,7 @@ function describe(e) {
     'decision:held-game-mode': ['اتمنع وانت بتلعب', why],
     'uninstall:vendor-done': [`اتشال: ${e.name || ''}`, e.leftovers ? `لقى ${e.leftovers} حاجة فاضلة` : ''], 'uninstall:cleaned': [`اتنضّفت بواقي ${e.name || ''}`, `${e.removed || 0} حاجة اتشالت ومتحفوظة نسخة منها`],
     'settings:exception-added': ['إنت عملت استثناء', why], 'settings:exception-removed': ['استثناء اتشال', ''],
+    'kfamily:installer-trusted': [`K Downloader ${e.version || ''} الرسمي اتأكد منه واتسمح له`, why],
     'browser:extension': [`إضافة خطر في ${e.browserName || 'المتصفح'}: ${e.name || ''}`, why], 'browser:shortcut': ['اختصار المتصفح اتلعب فيه', why],
     'settings:browser-shield-on': ['مانع الإعلانات اتسطب في كروم', ''], 'settings:user-trusted-extension': ['إنت قلت إن إضافة بتاعتك', why], 'updates:checked': [`تحديثات البرامج: ${e.count || 0} برنامج قديم`, e.risky ? `${e.risky} منهم مهم` : '']
   };

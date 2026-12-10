@@ -318,6 +318,7 @@ function createNetGuard({ worker, log, firewall, now, options } = {}) {
         if (!pe || !pe.info) continue;
         it.path = pe.info.path; it.key = lower(it.path) + '|' + it.ip;
         if (!decided.has(it.key) && await exceptions.check('net', it.path)) { setDecision(it.key, 'allow'); continue; } // the user unblocked it (UAC)
+        if (!decided.has(it.key) && typeof opt.trust === 'function' && await opt.trust(it.path)) { setDecision(it.key, 'allow'); continue; } // K family, checksum-verified
         if (!decided.has(it.key)) undecided.push(it);
       }
       if (undecided.some((it) => !dns.has(it.ip)) && clock() - dnsAt > 3000) await refreshDns();
