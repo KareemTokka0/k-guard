@@ -176,6 +176,10 @@ async function trustInstaller(file, why) {
     await runPs(['-NoProfile', '-Command', `Add-MpPreference -AttackSurfaceReductionOnlyExclusions ${psQuote(file)}`]);
     writeJson(KFAMILY_FILE, list.filter((x) => lower(x.file) !== lower(file)).concat([{ file, sha256: v.sha256, version: v.version, size: st.size, mtime: st.mtimeMs, time: new Date().toISOString() }]));
     log('kfamily', why === 'blocked' ? 'warn' : 'info', { action: 'installer-trusted', file, version: v.version, reasons: [{ code: 'KFAMILY_OFFICIAL', ar: `اتأكدت إن ${path.basename(file)} هو K Downloader ${v.version} الرسمي (نفس البصمة المنشورة على GitHub)، فاتسمح له.${why === 'blocked' ? ' شغّل التسطيب تاني.' : ''}` }] });
+  } else {
+    // Same official file already trusted (an entry from 0.6.0 has no size/time yet): record them, so the sweep
+    // keeps the exclusion instead of removing and re-adding it.
+    writeJson(KFAMILY_FILE, list.map((x) => lower(x.file) === lower(file) ? { ...x, size: st.size, mtime: st.mtimeMs } : x));
   }
   return true;
 }
