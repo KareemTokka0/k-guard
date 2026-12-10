@@ -166,6 +166,26 @@ const liveAgent = () => {
     for (const cls of ['*', 'Directory', 'Drive']) assert(inst.includes("'" + cls + "'") && un.includes("'" + cls + "'"), cls);
     assert(inst.includes('LocalMachine.CreateSubKey("SOFTWARE\\Classes\\$cls\\shell\\KGuardScan")') && un.includes('LocalMachine.DeleteSubKeyTree("SOFTWARE\\Classes\\$cls\\shell\\KGuardScan"'), 'install/uninstall keys');
   });
+  await t('Explorer "افحص بـ K Guard": a rejected key, a stopped agent or a bad path ends in a notification, never silence', async () => {
+    const { main } = require('../engine/scan-path');
+    const run = async (answers, argv = ['n', 's', 'D:\\Downloads\\x.zip']) => {
+      const calls = [], told = []; let started = 0;
+      const r = await main(argv, { call: async (name) => { calls.push(name); const a = answers.length > 1 ? answers.shift() : answers[0]; return name === 'open-window' ? { status: 200 } : a; }, sleep: async () => {}, notify: async (c) => { told.push(c); }, startAgent: () => { started++; } });
+      return { r, calls, told, started };
+    };
+    let x = await run([{ status: 401, error: 'token' }]);
+    assert(x.r === 'token' && x.told[0] === 'token' && !x.calls.includes('open-window'), '401: ' + JSON.stringify(x));
+    x = await run([{ status: 401 }, { status: 200 }]);
+    assert(x.r === 'started' && !x.told.length, 'key re-read after a restart: ' + JSON.stringify(x));
+    x = await run([null]);
+    assert(x.r === 'down' && x.started === 1 && x.told[0] === 'down', 'no agent: ' + JSON.stringify(x));
+    x = await run([null, null, { status: 200 }]);
+    assert(x.r === 'started' && x.started === 1 && x.calls.includes('open-window'), 'agent started: ' + JSON.stringify(x));
+    x = await run([{ status: 400, error: 'scan-missing' }]);
+    assert(x.r === 'scan-missing' && x.told[0] === 'scan-missing', 'missing: ' + JSON.stringify(x));
+    x = await run([{ status: 200 }]);
+    assert(x.r === 'started' && x.calls.join() === 'mp-scan,open-window' && !x.told.length, 'ok: ' + JSON.stringify(x));
+  });
   await t('conhost: ConPTY terminals (VS Code, SSH) live, the hidden-command loader trick is killed', () => {
     const C = 'C:\\Windows\\System32\\conhost.exe';
     assert(A({ name: 'conhost.exe', path: C, cmdline: '\\??\\C:\\WINDOWS\\system32\\conhost.exe --headless --width 120 --height 30 --signal 0x9a0 --server 0x998' }) !== 'kill', 'ConPTY killed');
