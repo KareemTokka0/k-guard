@@ -110,6 +110,8 @@ function tailSystemEvents() {
       let ev; try { ev = JSON.parse(line); } catch { continue; }
       record(ev.type, ev.severity, { ...ev, fromSystem: true });
       if (ev.severity === 'critical' || ev.severity === 'danger') bus.emit('alert', { kind: ev.type, title: SYS_TITLES[ev.type] || 'K Guard رجّع الحماية', body: ((ev.reasons || [])[0] || {}).ar || ev.action });
+      // A K Downloader installer Windows had blocked was verified against GitHub: tell the user to run it again.
+      else if (ev.type === 'kfamily' && ev.severity === 'warn') bus.emit('alert', { kind: 'kfamily', title: 'K Downloader: النسخة الرسمية اتأكدت', body: ((ev.reasons || [])[0] || {}).ar || '' });
     }
   } catch { /* the system service is not installed yet */ }
 }
@@ -329,7 +331,7 @@ async function action(name, args = {}) {
     case 'browser-status': {
       const shield = regValues('HKLM\\SOFTWARE\\Policies\\Google\\Chrome\\ExtensionInstallForcelist').some((v) => v.startsWith(browsers.UBOL_CHROME + ';'));
       const lockdown = regValues('HKLM\\SOFTWARE\\Policies\\Google\\Chrome', 'PasswordManagerEnabled').some((v) => /^0x0$/i.test(v));
-      const extensions = browsers.listExtensions();
+      const extensions = await kfamilyExtensions(browsers.listExtensions());
       const shortcuts = await browsers.checkShortcuts(ps.urgent).catch(() => []);
       const ublock = extensions.find((x) => x.id === browsers.UBOL_CHROME) || null;
       return { shield, lockdown, ublockInstalled: !!ublock || shield, extensions: extensions.filter((x) => x.id !== browsers.UBOL_CHROME), shortcuts, time: new Date().toISOString() };
@@ -590,8 +592,19 @@ async function main() {
 
 // Every half hour: a new extension from outside the store, or a browser shortcut changed to load one, is an alert.
 const seenBrowserIssues = new Set();
+// The K Downloader browser extension is loaded from its install folder (not the Web Store): it is the official one
+// only when every file in that folder matches the checksums its GitHub release published.
+const kdTrust = require('./lib/kfamily').createTrust({ readVersion: (p) => ps.urgent.call('version', { path: p }, 8000) });
+async function kfamilyExtensions(list) {
+  for (const x of list) {
+    if (!x.path || x.severity === 'ok' || !(await kdTrust.folder(x.path).catch(() => false))) continue;
+    x.severity = 'ok'; x.trusted = true; x.kfamily = true;
+    x.reasons = [{ code: 'KFAMILY_OFFICIAL', sev: 'ok', ar: 'إضافة K Downloader الرسمية: كل ملفاتها زي النسخة المنشورة على GitHub بالظبط' }];
+  }
+  return list;
+}
 async function browserWatch() {
-  const ext = browsers.listExtensions().filter((x) => x.severity === 'critical' || x.severity === 'danger');
+  const ext = (await kfamilyExtensions(browsers.listExtensions())).filter((x) => x.severity === 'critical' || x.severity === 'danger');
   const lnk = await browsers.checkShortcuts(ps.urgent).catch(() => []);
   for (const x of ext) {
     const k = 'ext:' + x.browser + x.profile + x.id; if (seenBrowserIssues.has(k)) continue; seenBrowserIssues.add(k);

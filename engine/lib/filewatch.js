@@ -44,9 +44,16 @@ function settle(file, fn, delay = 1500) {
 
 // ---------- downloads ----------
 const seenDownloads = new Map();
+const KD_PARTIAL_DIR = /\\\.kd-partial\\|\\k downloader\\(files|tmp)\\/i;
+// Only a file that is really still downloading is skipped: aria2 keeps "<name>.aria2" beside it, yt-dlp writes
+// ".part" pieces. Anything else in such a folder (malware hiding in a ".kd-partial" folder) is inspected as usual.
+const KD_PARTIAL = { test: (f) => KD_PARTIAL_DIR.test(f) && (/\.(part|ytdl|aria2|temp)$|\.part-frag\d+/i.test(f) || fs.existsSync(f + '.aria2')) };
 async function onDownload(file) {
   const name = path.basename(file);
   if (TEMP_DL.test(name)) return;
+  // K Downloader writes unfinished downloads into a hidden .kd-partial folder (and, in older versions, its cache):
+  // a half-written archive is not inspected; the finished file is, the moment it is moved into place.
+  if (KD_PARTIAL.test(file)) return;
   if (await exceptions.check('file', file)) return; // the user made an exception (UAC)
   let st; try { st = fs.statSync(file); } catch { return; }
   if (!st.isFile()) return;
@@ -117,6 +124,7 @@ function showInfo(alert) { decide.ask(alert).catch(() => {}); }
 
 // ---------- AppData ----------
 async function onAppData(file) {
+  if (KD_PARTIAL.test(file)) return;
   const lf = lower(file);
   if (NOISY.some((r) => r.test(lf))) return;
   if (await exceptions.check('file', file)) return;
