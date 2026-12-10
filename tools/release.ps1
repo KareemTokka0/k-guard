@@ -1,8 +1,9 @@
 ﻿# Builds a signed K Guard release into dist\v<version> (see tools\release.js), then zips the setup folder.
-#   powershell -ExecutionPolicy Bypass -File tools\release.ps1 [-AllowDirty]
+#   powershell -ExecutionPolicy Bypass -File tools\release.ps1 [-AllowDirty] [-Out <folder>]
+# -Out: build outside folders Controlled Folder Access protects (node.exe may not write there). Default: dist.
 # Upload afterwards (only after Karim tested the version on his PC):
 #   gh release create v<version> dist\v<version>\kguard-* dist\v<version>\K-Guard-Setup-<version>.zip --repo KareemTokka0/k-guard
-param([switch]$AllowDirty)
+param([switch]$AllowDirty, [string]$Out)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 $node = Join-Path $repo 'bin\node.exe'
@@ -10,6 +11,7 @@ $sig = Get-AuthenticodeSignature -LiteralPath $node
 if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'OpenJS Foundation') { throw "bin\node.exe is not the signed Node.js ($($sig.Status))" }
 $a = @((Join-Path $repo 'tools\release.js'))
 if ($AllowDirty) { $a += '--allow-dirty' }
+if ($Out) { $a += @('--out', $Out) }
 $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'release-key.ps1') -Action Export | & $node @a
 if ($LASTEXITCODE -ne 0) { throw 'release.js failed' }
 $r = $out | ConvertFrom-Json
