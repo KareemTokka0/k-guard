@@ -56,7 +56,7 @@ function throwawayProfile(cmdline) {
 }
 
 // A process-table entry can be stale: the program ended and Windows gave its id to a new one whose start we did not
-// see. Before acting on a "tainted" ancestor, check each id still belongs to the same program; replace stale ones.
+// see. Before acting on an ancestor, check each id still belongs to the same program; replace stale ones.
 async function refreshLineage(p) {
   let cur = p; let changed = false;
   for (let d = 0; d < 8; d++) {
@@ -192,7 +192,10 @@ async function onProcess(p) {
   procs.set(p.pid, p);
   if (procs.size > MAX) { const first = procs.keys().next().value; procs.delete(first); }
   let a = assess(p);
-  if (a.tainted && a.reasons.length && await refreshLineage(p)) a = assess(p);
+  // Any verdict that leans on the parent (a tainted chain, or "a program in your user folders drove the browser")
+  // first checks the parent entry is not stale: on Dec 10 a reused id made K Downloader's ffmpeg.exe look like
+  // the program behind a Puppeteer chrome, and it was quarantined.
+  if (a.reasons.length && (a.tainted || procs.has(p.ppid)) && await refreshLineage(p)) a = assess(p);
   if (!a.reasons.length) { if (a.tainted) p.taint = a.tainted.taint; return; }
   // Programs from archives, risky sites or cracks taint their whole family: if the user lets one run, any
   // system tool it starts later is judged as part of a possible attack chain.

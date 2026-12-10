@@ -229,6 +229,16 @@ const liveAgent = () => {
       assert(await pg.refreshLineage(kid) === false && pg.assess(kid).action === 'kill', 'real chain dropped');
     } finally { pg.procs.delete(me); }
   });
+  await t('a reused id cannot make an untainted program the "driver" of the browser (the Dec 10 ffmpeg quarantine)', async () => {
+    const me = process.pid;
+    pg.procs.set(me, { pid: me, ppid: 4, name: 'ffmpeg.exe', path: L + '\\K Downloader\\build\\payload\\bin\\ffmpeg.exe', cmdline: 'ffmpeg.exe', created: new Date(Date.now() - 3600000).toISOString() });
+    const ch = { pid: 88830, ppid: me, name: 'chrome.exe', path: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', cmdline: 'chrome.exe --remote-debugging-port=9222 --user-data-dir="C:\\Users\\a\\AppData\\Local\\Google\\Chrome\\User Data"' };
+    try {
+      assert(pg.assess(ch).action === 'kill', 'setup: a user-space parent should mean kill');
+      assert(await pg.refreshLineage(ch) === true, 'stale untainted parent not noticed');
+      assert(pg.assess(ch).action !== 'kill', 'still killed after refresh');
+    } finally { pg.procs.delete(me); }
+  });
   await t('the alert names who started the browser (node.exe and its script)', async () => {
     pg.procs.set(88821, { pid: 88821, ppid: 88820, name: 'node.exe', path: 'C:\\Program Files\\nodejs\\node.exe', cmdline: 'node C:/Users/a/work/siteaudit.js --all' });
     pg.procs.set(88822, { pid: 88822, ppid: 88821, name: 'chrome.exe', path: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', cmdline: 'chrome.exe' });
