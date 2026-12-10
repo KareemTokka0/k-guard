@@ -186,7 +186,7 @@ const liveAgent = () => {
     x = await run([{ status: 200 }]);
     assert(x.r === 'started' && x.calls.join() === 'mp-scan,open-window' && !x.told.length, 'ok: ' + JSON.stringify(x));
   });
-  await t('Puppeteer Chrome: helpers ignored, a new TEMP profile only notifies, the real profile or a copy of it is still stopped', () => {
+  await t('Puppeteer Chrome: helpers ignored, a new TEMP profile is only logged (no toast), the real profile or a copy of it is still stopped', async () => {
     const CH = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
     const NODE = { pid: 88801, ppid: 88800, name: 'node.exe', path: 'C:\\Program Files\\nodejs\\node.exe', cmdline: '"C:\\Program Files\\nodejs\\node.exe" siteaudit.js https://example.com' };
     pg.procs.set(NODE.pid, NODE);
@@ -210,6 +210,14 @@ const liveAgent = () => {
       // A renderer whose parent is not in the table yet: the main process is what gets judged.
       r = pg.assess({ pid: 88803, ppid: 77777, name: 'chrome.exe', path: CH, cmdline: '"' + CH + '" --type=renderer --user-data-dir="' + fresh + '" --enable-automation --remote-debugging-port=0 --renderer-client-id=6' });
       assert(!r.reasons.length && !r.action, 'renderer judged: ' + JSON.stringify(r));
+      // A fresh throwaway profile is only logged: no toast, nothing frozen (each Puppeteer run makes a new one).
+      const core = require('../engine/lib/core');
+      const seen = []; const onA = (x) => seen.push(['alert', x]); const onE = (x) => { if (x.pid === 88804) seen.push(['event', x]); };
+      core.bus.on('alert', onA); core.bus.on('event', onE);
+      try { await pg.onProcess({ pid: 88804, ppid: NODE.pid, name: 'chrome.exe', path: CH, cmdline: main(fresh) }); } finally { core.bus.off('alert', onA); core.bus.off('event', onE); pg.procs.delete(88804); }
+      assert(!seen.some((x) => x[0] === 'alert'), 'toast shown: ' + JSON.stringify(seen));
+      const ev = seen.find((x) => x[0] === 'event');
+      assert(ev && ev[1].action === 'logged' && ev[1].severity === 'info' && ev[1].launcher && ev[1].launcher.script === 'siteaudit.js', 'not logged: ' + JSON.stringify(seen));
     } finally { pg.procs.delete(NODE.pid); fs.rmSync(fresh, { recursive: true, force: true }); fs.rmSync(copied, { recursive: true, force: true }); }
   });
   await t('a reused process id never pulls a new program into an old attack chain (no kill, no quarantine)', async () => {

@@ -225,16 +225,12 @@ async function sigOf(file) {
   try { return await job; } finally { sigBusy.delete(key); }
 }
 
-// Low risk, worth knowing: logged, one notification per profile folder, nothing frozen.
-const notified = new Set();
+// Low risk: a new, empty profile in TEMP holds none of the user's cookies or passwords. Every Puppeteer run makes a
+// new one, so a toast per profile became a toast per run: it is only logged (the dashboard's activity list), no alert.
 async function notifyOnly(p, a) {
   const l = await launcherOf(p);
   const reasons = a.reasons.concat(l ? [{ code: 'LAUNCHED_BY', ar: launcherText(l) }] : []);
-  const m = String(p.cmdline || '').match(/--user-data-dir=(?:"([^"]+)"|(\S+))/i);
-  const k = lower((m && (m[1] || m[2])) || p.path || '');
-  record('process', 'warn', { action: 'notified', pid: p.pid, name: p.name, path: p.path, launcher: l, reasons });
-  if (notified.has(k)) return; notified.add(k); if (notified.size > 200) notified.clear();
-  bus.emit('alert', { kind: 'process', title: `${path.basename(p.path || p.name || '')} اتفتح بوضع التحكم الآلي`, body: (l ? launcherText(l) + '. ' : '') + 'على بروفايل جديد فاضي، فمفيش خطر على باسورداتك.' });
+  record('process', 'info', { action: 'logged', pid: p.pid, name: p.name, path: p.path, launcher: l, reasons });
 }
 
 async function killChain(p, a) {

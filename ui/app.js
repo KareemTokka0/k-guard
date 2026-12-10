@@ -156,6 +156,7 @@ function describe(e) {
   const map = {
     'process:killed': ['K Guard وقّف هجوم وقتل البرنامج', why], 'process:blocked': ['K Guard منع برنامج', why],
     'process:user-allowed': ['إنت سمحت لبرنامج يشتغل', why], 'process:audit': ['برنامج مشبوه (وضع المراقبة)', why],
+    'process:logged': ['المتصفح اتفتح بالتحكم الآلي على بروفايل جديد فاضي (مفيش خطر)', why],
     'download:quarantined': ['ملف خطير اتعزل أول ما نزل', why], 'download:warned': ['ملف مشبوه في التنزيلات', why], 'download:checked': ['ملف اتفحص وطلع سليم', ''],
     'file:quarantined': ['ملف خبيث في فولدر مخفي اتعزل', why], 'file:reported': ['ملف مشبوه في فولدر مخفي', why],
     'persistence:removed': ['برنامج كان بيشتغل لوحده اتشال', why], 'persistence:quarantined': ['اختصار تشغيل تلقائي اتعزل', why],
