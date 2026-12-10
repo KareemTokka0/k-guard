@@ -163,6 +163,9 @@ const KFAMILY_FILE = path.join(DATA_DIR, 'kfamily-trusted.json');
 const loadKf = () => { const j = readJson(KFAMILY_FILE, []); return Array.isArray(j) ? j : []; };
 // Verified installer -> ASR exclusion for that exact file, kept only while the file stays the same.
 async function trustInstaller(file, why) {
+  // Already trusted and unchanged (same size and time): no need to hash 280 MB again on every sweep.
+  let st = null; try { st = fs.statSync(file); } catch { return false; }
+  if (loadKf().some((x) => lower(x.file) === lower(file) && x.size === st.size && x.mtime === st.mtimeMs)) return true;
   const v = await kfamily.verifyInstaller(file);
   if (!v.ok) {
     if (why === 'blocked') log('protection', 'warn', { action: 'asr-blocked', file, rule: 'kfamily', reasons: [{ code: 'KFAMILY_UNVERIFIED', ar: v.reason === 'checksum-differs' ? `ملف ${path.basename(file)} اسمه زي تسطيب K Downloader، بس بصمته مش زي النسخة الرسمية على GitHub، فـ K Guard ما سمحلوش` : `${path.basename(file)} مش موجود كنسخة رسمية على GitHub (نسخة تجريبية؟). لو إنت اللي عاملها اسمح له من سجل K Guard بموافقة مدير` }] });
@@ -171,24 +174,29 @@ async function trustInstaller(file, why) {
   const list = loadKf();
   if (!list.some((x) => lower(x.file) === lower(file) && x.sha256 === v.sha256)) {
     await runPs(['-NoProfile', '-Command', `Add-MpPreference -AttackSurfaceReductionOnlyExclusions ${psQuote(file)}`]);
-    writeJson(KFAMILY_FILE, list.filter((x) => lower(x.file) !== lower(file)).concat([{ file, sha256: v.sha256, version: v.version, time: new Date().toISOString() }]));
+    writeJson(KFAMILY_FILE, list.filter((x) => lower(x.file) !== lower(file)).concat([{ file, sha256: v.sha256, version: v.version, size: st.size, mtime: st.mtimeMs, time: new Date().toISOString() }]));
     log('kfamily', why === 'blocked' ? 'warn' : 'info', { action: 'installer-trusted', file, version: v.version, reasons: [{ code: 'KFAMILY_OFFICIAL', ar: `اتأكدت إن ${path.basename(file)} هو K Downloader ${v.version} الرسمي (نفس البصمة المنشورة على GitHub)، فاتسمح له.${why === 'blocked' ? ' شغّل التسطيب تاني.' : ''}` }] });
   }
   return true;
 }
 // Every 15 minutes: K Downloader's own update downloads are verified before its updater runs them, and any trusted
 // installer that changed or is gone loses its exclusion.
+let sweepN = 0;
 async function kfamilySweep() {
+  const full = sweepN++ % 8 === 0; // every 8th sweep (~16 min) re-hashes every trusted installer
   const inst = readJson(path.join(DATA_DIR, 'install.json'), {});
   if (inst.localAppData) {
     const dir = path.join(inst.localAppData, 'K Downloader', 'updates');
     let names = []; try { names = fs.readdirSync(dir); } catch { }
     for (const n of names) if (kfamily.INSTALLER.test(n)) await trustInstaller(path.join(dir, n), 'update').catch(() => {});
   }
+  // An exclusion lives only while the file is exactly the official one, and at most 2 days (the install is done).
   const keep = [];
   for (const x of loadKf()) {
-    let sha = null; try { sha = await kfamily.sha256File(x.file); } catch { }
-    if (sha === x.sha256) { keep.push(x); continue; }
+    let st = null; try { st = fs.statSync(x.file); } catch { }
+    let same = !!st && st.size === x.size && st.mtimeMs === x.mtime && Date.now() - Date.parse(x.time) < 2 * 86400000;
+    if (same && full) { let sha = null; try { sha = await kfamily.sha256File(x.file); } catch { } same = sha === x.sha256; }
+    if (same) { keep.push(x); continue; }
     await runPs(['-NoProfile', '-Command', `Remove-MpPreference -AttackSurfaceReductionOnlyExclusions ${psQuote(x.file)}`]);
   }
   writeJson(KFAMILY_FILE, keep);
@@ -385,7 +393,7 @@ function main() {
   setInterval(() => keepProtections('periodic').catch(() => {}), 5 * 60000);
   setTimeout(() => exportDefenderLists().catch(() => {}), 50000);
   setTimeout(() => kfamilySweep().catch(() => {}), 70000);
-  setInterval(() => kfamilySweep().catch(() => {}), 15 * 60000);
+  setInterval(() => kfamilySweep().catch(() => {}), 2 * 60000);
   setInterval(() => exportDefenderLists().catch(() => {}), 10 * 60000);
   setInterval(watchdog, 60000);
   // Keep the read-audit rule on the browser files (Chrome replaces "Local State" when it saves).

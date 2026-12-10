@@ -22,7 +22,9 @@ async function fetchJson(url, fetcher) {
   if (c && Date.now() - c.at < 6 * 3600000) return c.data;
   const get = fetcher || (async (u) => { const r = await fetch(u, { redirect: 'follow', signal: AbortSignal.timeout(15000) }); if (!r.ok) throw new Error('http ' + r.status); return r.json(); });
   const data = await get(url).catch(() => null);
-  cache.set(url, { at: Date.now(), data }); // a miss is cached too: no hammering GitHub for unknown versions
+  // A miss is cached for 10 minutes only (no hammering GitHub, but a version published a minute later, or a
+  // network hiccup, does not stay "unofficial" for hours).
+  cache.set(url, { at: data ? Date.now() : Date.now() - 6 * 3600000 + 10 * 60000, data });
   return data;
 }
 function sha256File(file) {
@@ -36,7 +38,12 @@ function sha256File(file) {
 async function verifyInstaller(file, { fetcher } = {}) {
   const m = INSTALLER.exec(path.basename(String(file || '')));
   if (!m) return { ok: false, reason: 'not-an-installer-name' };
-  let sha; try { sha = await sha256File(file); } catch { return { ok: false, reason: 'unreadable' }; }
+  // Right after an ASR block Defender may still hold the file for its own scan: try again for ~15 seconds.
+  let sha = null;
+  for (let i = 0; i < 6 && !sha; i++) {
+    try { sha = await sha256File(file); } catch { await new Promise((r) => setTimeout(r, i ? 3000 : 1000)); }
+  }
+  if (!sha) return { ok: false, reason: 'unreadable' };
   const latest = await fetchJson(RELEASE(m[1], 'latest.json'), fetcher);
   if (!latest || !/^[a-f0-9]{64}$/i.test(latest.sha256 || '')) return { ok: false, version: m[1], sha256: sha, reason: 'no-official-release' };
   return lower(latest.sha256) === sha ? { ok: true, version: m[1], sha256: sha } : { ok: false, version: m[1], sha256: sha, reason: 'checksum-differs' };
