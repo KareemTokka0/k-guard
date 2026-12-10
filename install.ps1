@@ -191,6 +191,20 @@ try {
   Step 'shortcut' $true $lnk
 } catch { Step 'shortcut' $false $_.Exception.Message }
 
+# Explorer's right-click "افحص بـ K Guard" for files, folders and drives, for every user. HKLM is admin-only, so a
+# user-level program cannot point it elsewhere. conhost --headless: no console window. On Windows 11 it is under
+# "Show more options" (the new top menu only takes signed packaged extensions).
+try {
+  $verb = 'افحص بـ K Guard'
+  $cmd = "`"$env:SystemRoot\System32\conhost.exe`" --headless `"$node`" `"$(Join-Path $dest 'engine\scan-path.js')`" `"%1`""
+  foreach ($cls in @('*', 'Directory', 'Drive')) {
+    $k = [Microsoft.Win32.Registry]::LocalMachine.CreateSubKey("SOFTWARE\Classes\$cls\shell\KGuardScan")
+    $k.SetValue('', $verb); $k.SetValue('Icon', (Join-Path $dest 'ui\kguard.ico'))
+    $c = $k.CreateSubKey('command'); $c.SetValue('', $cmd); $c.Close(); $k.Close()
+  }
+  Step 'explorer-menu' $true $verb
+} catch { Step 'explorer-menu' $false $_.Exception.Message }
+
 # Apps & features entry: name, icon, version, publisher, and "Uninstall" opens K Guard's own uninstall window.
 if (-not $NoUninstallEntry) {
   try {

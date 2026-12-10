@@ -356,8 +356,15 @@ async function action(name, args = {}) {
     case 'game-auto': return gm.setAuto(args.on);
     case 'game-status': return gm.status();
     case 'mp-scan': {
-      const r = scanner.start(String(args.type || ''), args.path, 'dashboard');
-      if (r.done) r.done.then((x) => { if (x.threats.length) bus.emit('alert', { kind: 'defender', title: 'الفحص لقى برامج خبيثة', body: `${x.threats.length} حاجة: ${x.threats[0].threat || ''}` }); });
+      const fromMenu = args.source === 'explorer';
+      const r = scanner.start(String(args.type || ''), args.path, fromMenu ? 'explorer' : 'dashboard');
+      if (r.done) r.done.then((x) => {
+        const name = x.path ? (path.basename(x.path.replace(/\\+$/, '')) || x.path) : '';
+        if (x.threats.length) bus.emit('alert', { kind: 'defender', title: 'الفحص لقى برامج خبيثة', body: `${x.threats.length} حاجة: ${x.threats[0].threat || ''}${x.threats[0].done ? '، و Defender اتعامل معاها' : ''}` });
+        // Asked for from the right-click menu: the person is waiting for an answer, so say it even when all is well.
+        else if (fromMenu && x.status === 'done') bus.emit('alert', { kind: 'defender', title: 'الفحص خلص: مفيش حاجة خطر', body: `Defender فحص ${name} في ${x.seconds < 60 ? x.seconds + ' ثانية' : Math.round(x.seconds / 60) + ' دقيقة'} وملقاش أي برنامج خبيث.` });
+        else if (fromMenu) bus.emit('alert', { kind: 'defender', title: 'الفحص موقفش صح', body: `Defender مقدرش يكمّل فحص ${name}. جرّب تاني من صفحة الفحص في K Guard.` });
+      });
       delete r.done; return r;
     }
     case 'mp-status': return scanner.status();
@@ -574,7 +581,7 @@ async function main() {
   camguard.start();
   gm.start();
   usb.start();
-  registerExplorerMenu();
+  removeOldExplorerMenu();
   setTimeout(() => browserWatch().catch(() => {}), 90000);
   setInterval(() => browserWatch().catch(() => {}), 30 * 60000);
   // Outdated programs: first check a few minutes after start, then twice a day (never in the middle of a game).
@@ -632,19 +639,14 @@ async function browserWatch() {
   }
 }
 
-// "افحص بـ K Guard" in Explorer's right-click menu (files, folders, drives). Per user (HKCU), only for the
-// installed copy, and only pointing at Program Files (which the user cannot change).
-function registerExplorerMenu() {
+// "افحص بـ K Guard" in Explorer's right-click menu is installed for all users by install.ps1 (HKLM, admin-only, so a
+// user-level program cannot point it elsewhere). Versions before 0.7.0 wrote it per user: take those keys away, since a
+// key under HKCU would hide the HKLM one.
+function removeOldExplorerMenu() {
   if (!core.INSTALLED || process.env.KG_NO_MENU) return;
-  const node = path.join(ROOT, 'bin', 'node.exe'); const script = path.join(ROOT, 'engine', 'scan-path.js');
-  const icon = path.join(ROOT, 'ui', 'kguard.ico');
   for (const cls of ['*', 'Directory', 'Drive']) {
-    const key = `HKCU\\Software\\Classes\\${cls}\\shell\\KGuardScan`;
-    const run = (args) => { const c = spawn('reg.exe', args, { windowsHide: true, stdio: 'ignore' }); c.on('error', () => {}); return new Promise((r) => c.on('exit', r)); };
-    run(['add', key, '/ve', '/d', 'افحص بـ K Guard', '/f'])
-      .then(() => fs.existsSync(icon) ? run(['add', key, '/v', 'Icon', '/d', icon, '/f']) : null)
-      .then(() => run(['add', key + '\\command', '/ve', '/d', `"${node}" "${script}" "%1"`, '/f']))
-      .catch(() => {});
+    const c = spawn('reg.exe', ['delete', `HKCU\\Software\\Classes\\${cls}\\shell\\KGuardScan`, '/f'], { windowsHide: true, stdio: 'ignore' });
+    c.on('error', () => {});
   }
 }
 

@@ -153,6 +153,19 @@ const liveAgent = () => {
   const pg = require('../engine/lib/procguard');
   const L = process.env.LOCALAPPDATA, R = process.env.APPDATA, T = process.env.TEMP;
   const A = (o) => pg.assess({ pid: 99990, ppid: 99991, ...o }).action;
+  await t('Explorer "افحص بـ K Guard": the registered command runs hidden, anything added to it is killed', () => {
+    const C = 'C:\\Windows\\System32\\conhost.exe';
+    const line = (p) => '"C:\\WINDOWS\\System32\\conhost.exe" --headless "C:\\Program Files\\K Guard\\bin\\node.exe" "C:\\Program Files\\K Guard\\engine\\scan-path.js" "' + p + '"';
+    for (const p of ['D:\\Downloads\\game (1).zip', 'D:\\P R O', 'C:\\']) assert(A({ name: 'conhost.exe', path: C, cmdline: line(p) }) !== 'kill', 'own menu killed: ' + p);
+    assert(A({ name: 'conhost.exe', path: C, cmdline: line('x') + ' & calc' }) === 'kill', 'extra command allowed');
+    assert(A({ name: 'conhost.exe', path: C, cmdline: '"C:\\WINDOWS\\System32\\conhost.exe" --headless "C:\\Users\\a\\node.exe" "C:\\Program Files\\K Guard\\engine\\scan-path.js" "x"' }) === 'kill', 'other node allowed');
+    const { targetOf } = require('../engine/scan-path');
+    assert(targetOf(['n', 's', 'C:"']) === 'C:\\', 'drive: ' + targetOf(['n', 's', 'C:"']));
+    assert(targetOf(['n', 's', 'D:\\a b\\c.zip']) === 'D:\\a b\\c.zip', 'file with spaces');
+    const inst = fs.readFileSync(path.join(ROOT, 'install.ps1'), 'utf8'), un = fs.readFileSync(path.join(ROOT, 'uninstall.ps1'), 'utf8');
+    for (const cls of ['*', 'Directory', 'Drive']) assert(inst.includes("'" + cls + "'") && un.includes("'" + cls + "'"), cls);
+    assert(inst.includes('LocalMachine.CreateSubKey("SOFTWARE\\Classes\\$cls\\shell\\KGuardScan")') && un.includes('LocalMachine.DeleteSubKeyTree("SOFTWARE\\Classes\\$cls\\shell\\KGuardScan"'), 'install/uninstall keys');
+  });
   await t('conhost: ConPTY terminals (VS Code, SSH) live, the hidden-command loader trick is killed', () => {
     const C = 'C:\\Windows\\System32\\conhost.exe';
     assert(A({ name: 'conhost.exe', path: C, cmdline: '\\??\\C:\\WINDOWS\\system32\\conhost.exe --headless --width 120 --height 30 --signal 0x9a0 --server 0x998' }) !== 'kill', 'ConPTY killed');

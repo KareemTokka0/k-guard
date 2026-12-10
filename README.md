@@ -38,6 +38,10 @@ setup window (Arabic or English, no console), asks for administrator rights once
 self-test. K Guard then appears in Apps & features; uninstalling from there (or `Uninstall K Guard.cmd`) removes
 everything and restores Windows' previous settings.
 
+Right-click any file, folder or drive and choose **افحص بـ K Guard** to have Defender scan it; K Guard shows the
+progress on its scan page and a notification with the result. On Windows 11 the entry is under "Show more options":
+the new top-level menu only accepts signed, packaged extensions, so it waits for code signing.
+
 From a clone of the repository, put Node.js (`node.exe`, official build signed by the OpenJS Foundation) in `bin\`
 first.
 

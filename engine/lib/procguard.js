@@ -76,8 +76,9 @@ function assess(p) {
     reasons.push({ code: 'MSBUILD_RELOCATED', ar: 'نسخة من MSBuild (أداة مايكروسوفت للمبرمجين) شغالة من برّه مكانها الطبيعي. ده بالظبط اللي برنامج سرقة الباسوردات عمله على جهازك' });
     action = 'kill';
   }
-  // K Guard's own agent is started exactly this way from Program Files (admin-only), so that one is allowed.
-  const ownAgent = /--headless\s+"?c:\\program files\\k guard\\bin\\node\.exe"?\s+"?c:\\program files\\k guard\\engine\\agent\.js"?(\s+--open)?\s*$/.test(cmd);
+  // K Guard's own agent, and Explorer's "افحص بـ K Guard" (scan-path.js with one path), are started exactly this way
+  // from Program Files (admin-only), so those are allowed.
+  const ownAgent = /--headless\s+"?c:\\program files\\k guard\\bin\\node\.exe"?\s+"?c:\\program files\\k guard\\engine\\(agent\.js"?(\s+--open)?|scan-path\.js"?\s+"[^"\r\n]*"?)\s*$/.test(cmd);
   // Pseudo-consoles (ConPTY: VS Code, Cursor, JetBrains, Windows Terminal, OpenSSH) start
   // "conhost.exe --headless --width N --height N --signal 0x.. --server 0x.." with handles and no command. The loader
   // trick passes a command after --headless instead ("conhost --headless cmd /c ...").

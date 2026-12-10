@@ -57,6 +57,13 @@ foreach ($f in @(Read-J (Join-Path $data 'canaries.json') | ForEach-Object { $_ 
 foreach ($d in (Get-PSDrive -PSProvider FileSystem -ErrorAction SilentlyContinue)) { $s = Join-Path $d.Root '.kguard-staging'; if (Test-Path -LiteralPath $s) { Remove-Item -LiteralPath $s -Recurse -Force -ErrorAction SilentlyContinue } }
 Remove-Item (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\K Guard.lnk') -Force -ErrorAction SilentlyContinue
 Remove-Item 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\K Guard' -Recurse -Force -ErrorAction SilentlyContinue
+# Explorer's "افحص بـ K Guard": for all users (HKLM), and the per-user copies older versions wrote (loaded profiles).
+foreach ($cls in @('*', 'Directory', 'Drive')) {
+  try { [Microsoft.Win32.Registry]::LocalMachine.DeleteSubKeyTree("SOFTWARE\Classes\$cls\shell\KGuardScan", $false) } catch { }
+  foreach ($sid in [Microsoft.Win32.Registry]::Users.GetSubKeyNames()) {
+    try { [Microsoft.Win32.Registry]::Users.DeleteSubKeyTree("$sid\Software\Classes\$cls\shell\KGuardScan", $false) } catch { }
+  }
+}
 Remove-Item (Join-Path $data 'profile-applied.txt') -Force -ErrorAction SilentlyContinue
 Set-Location $env:SystemRoot
 Remove-Item $dest -Recurse -Force -ErrorAction SilentlyContinue
