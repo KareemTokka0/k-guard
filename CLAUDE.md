@@ -28,7 +28,14 @@ misses, and stops the user before a risky action (running Setup.exe from a crack
 - `engine/lib/` the logic: `procguard` (process chains), `archive` (inside archives), `filewatch` (Downloads and
   AppData), `persist` (auto-starts), `cracked` (cracked games/programs by crack-group marks), `scan` (check-up),
   `sandbox` (Windows Sandbox), `quarantine`, `decide` (alerts, UAC for "allow"). `engine/data/` threat lists.
-- `install.ps1` / `Install K Guard.cmd` (self-elevating, self-test), `uninstall.ps1` / `Uninstall K Guard.cmd`.
+- `setup/setup.ps1` the setup window (WPF, Arabic/English, one UAC, progress from `install.ps1 -StatusFile`); `Install K Guard.cmd` /
+  `Uninstall K Guard.cmd` open it hidden. `install.ps1` / `uninstall.ps1` do the work; Apps & features entry.
+- Self-update: `engine/lib/selfupdate.js` (SYSTEM service, Ed25519-signed `kguard-update.json` from GitHub releases,
+  key pinned in `engine/data/update-key.pub`), `engine/lib/pkg.js` (.kgpkg), `engine/update-apply.js` (swap + rollback,
+  runs as task `K Guard\Update`). `tools/release.ps1` builds a release; the private key is DPAPI-protected on Karim's PC
+  only (`tools/release-key.ps1`), never in the repo.
+- `engine/lib/requests.js` request channel: the agent asks the SYSTEM service for strengthening actions (no UAC);
+  the service re-validates every request. Weakening never goes through it.
 - `engine/ps/` PowerShell: `worker.ps1` (long-lived RPC: signatures, suspend, kill, process info),
   `watch-proc.ps1` (process start events), `dialog.ps1` (Arabic alert window), `harden.ps1` (admin: apply or
   restore the Defender/Windows profile), `elevate.ps1` (UAC-confirmed weakening actions).

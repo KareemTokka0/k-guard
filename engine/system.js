@@ -11,6 +11,7 @@ require('./lib/envguard'); // first: the installed copy ignores KG_* environment
 process.env.KG_DATA = process.env.KG_DATA || require('path').join(process.env.ProgramData || 'C:\\ProgramData', 'K Guard');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const { spawn, execFile } = require('child_process');
 const { threats, lower, DATA_DIR, ROOT, readJson, writeJson } = require('./lib/core');
 // K Guard's own node.exe (Program Files, admin-only). A path match on "\K Guard\bin\node.exe" anywhere would let any
@@ -67,6 +68,12 @@ function installedLocalStateReader(proc, sig, file) {
   if (SCRIPT_HOSTS.has(lower(path.basename(proc)))) return false;
   return /^c:\\program files( \(x86\))?\\/i.test(proc) && !/^c:\\program files\\k guard\\/i.test(proc);
 }
+// %ProgramData%\K Guard\selftest.json is written by install.ps1 (administrator) just before its credential test:
+// { path, until }. Only an administrator can write there, so malware cannot use it to hide its own kill.
+function isSelfTest(proc) {
+  const m = readJson(path.join(DATA_DIR, 'selftest.json'), null);
+  return !!(m && m.path && lower(m.path) === lower(proc) && Date.now() < Date.parse(m.until || 0) && Date.parse(m.until) - Date.now() < 10 * 60000);
+}
 async function onCredentialRead(d) {
   const obj = d.ObjectName || '';
   if (!CRED_FILES.some((r) => r.test(obj))) return;
@@ -85,6 +92,8 @@ async function onCredentialRead(d) {
   // host or copy tool: "powershell Copy-Item ...\Login Data" is exactly what stealers do.
   let sig = null; try { sig = await urgent.call('sig', { path: proc }, 8000); } catch { }
   if (microsoftReader(proc, sig) || browserHelper(proc, sig) || installedLocalStateReader(proc, sig, obj)) return;
+  // Read before the kill: the installer removes its marker as soon as its test program is gone.
+  const selfTest = isSelfTest(proc);
   recentKills.set(pid, Date.now());
   let killed = []; try { killed = arr(await urgent.call('kill', { pid, tree: true })); } catch { }
   killed = killed.map((k) => (k && typeof k === 'object' ? (k.pid || k.Id || k.ProcessId || JSON.stringify(k)) : k));
@@ -93,8 +102,10 @@ async function onCredentialRead(d) {
   // (and once removed K Guard's own engine from the project folder).
   const signedRuntime = sig && sig.status === 'Valid' && TRUSTED_SIGNERS.test(sig.signer || '');
   const q = /^c:\\(windows|program files|programdata\\microsoft\\)/i.test(proc) || signedRuntime ? null : await require('./lib/quarantine').put(proc, 'credential-theft');
-  log('credential', 'critical', {
-    action: 'killed', file: obj, process: proc, pid, killed, quarantined: q && q.id, signature: sig && sig.status, user: d.SubjectUserName,
+  // The installer's self-test (a copy of the signed node.exe named in the admin-only selftest.json, for two
+  // minutes) is still killed, that is the test, but logged as info so the agent shows no "passwords stolen" alert.
+  log('credential', selfTest ? 'info' : 'critical', {
+    action: 'killed', file: obj, process: proc, pid, killed, quarantined: q && q.id, signature: sig && sig.status, user: d.SubjectUserName, ...(selfTest ? { selfTest: true } : {}),
     reasons: [{ code: 'CREDENTIAL_READ', ar: `برنامج غير المتصفح (${path.basename(proc)}) حاول يقرا ملف الباسوردات أو المفاتيح بتاع المتصفح. ده بالظبط اللي برامج السرقة بتعمله، فـ K Guard قتله فورًا` }]
   });
 }
@@ -183,11 +194,58 @@ async function trustInstaller(file, why) {
   }
   return true;
 }
-// Every 15 minutes: K Downloader's own update downloads are verified before its updater runs them, and any trusted
+// The installed K Downloader: its folders get an ASR exclusion (its programs are unsigned and updated often, so the
+// prevalence rule would block them) and its downloaders may write into protected folders, but only while every
+// program file in its install folder matches the checksums its GitHub release published. A changed or extra
+// program file, or K Downloader uninstalled, takes them away again. kfamily-install.json remembers what K Guard
+// added, so only those entries are ever removed.
+const KF_INSTALL_FILE = path.join(DATA_DIR, 'kfamily-install.json');
+// Programs that save downloads into the user's (protected) folders. Never its node.exe: an interpreter allowed into
+// protected folders would let any script through.
+const KD_WRITERS = new Set(['k downloader.exe', 'aria2c.exe', 'yt-dlp.exe', 'ffmpeg.exe', 'ffprobe.exe', 'whisper-cli.exe']);
+let kdInstall = null;
+async function kfamilyInstallTrust() {
+  const inst = readJson(path.join(DATA_DIR, 'install.json'), {});
+  if (!inst.localAppData) return;
+  if (!kdInstall) kdInstall = kfamily.createTrust({ localAppData: inst.localAppData, readVersion: (p) => urgent.call('version', { path: p }, 8000) });
+  // Before 0.7.0 harden.ps1 added these for any K Downloader folder: take them over, so they go if it does not verify.
+  const legacy = { asr: [kdInstall.installDir + '\\', path.join(inst.localAppData, 'K Downloader') + '\\'], cfa: [path.join(kdInstall.installDir, 'K Downloader.exe')] };
+  const prev = readJson(KF_INSTALL_FILE, null) || legacy;
+  const v = await kdInstall.install();
+  // GitHub unreachable: keep what is there for the same version rather than breaking downloads while offline.
+  if (!v.ok && v.reason === 'no-manifest' && prev.version && prev.version === v.version) return;
+  const dataDir = path.join(inst.localAppData, 'K Downloader') + '\\';
+  const want = v.ok
+    ? { asr: [kdInstall.installDir + '\\', dataDir].filter((d) => fs.existsSync(d)), cfa: v.exes.filter((f) => KD_WRITERS.has(lower(path.basename(f)))) }
+    : { asr: [], cfa: [] };
+  const has = (list, x) => arr(list).some((y) => lower(y) === lower(x));
+  const add = { asr: want.asr.filter((x) => !has(prev.asr, x)), cfa: want.cfa.filter((x) => !has(prev.cfa, x)) };
+  const del = { asr: arr(prev.asr).filter((x) => !has(want.asr, x)), cfa: arr(prev.cfa).filter((x) => !has(want.cfa, x)) };
+  const cmds = [
+    ...add.asr.map((x) => `Add-MpPreference -AttackSurfaceReductionOnlyExclusions ${psQuote(x)}`),
+    ...add.cfa.map((x) => `Add-MpPreference -ControlledFolderAccessAllowedApplications ${psQuote(x)}`),
+    ...del.asr.map((x) => `Remove-MpPreference -AttackSurfaceReductionOnlyExclusions ${psQuote(x)}`),
+    ...del.cfa.map((x) => `Remove-MpPreference -ControlledFolderAccessAllowedApplications ${psQuote(x)}`)
+  ];
+  // Re-assert existing ones too on a version change (an old harden.ps1 may have removed them on restore).
+  if (cmds.length || prev.version !== v.version) {
+    const all = cmds.length ? cmds : [...want.asr.map((x) => `Add-MpPreference -AttackSurfaceReductionOnlyExclusions ${psQuote(x)}`), ...want.cfa.map((x) => `Add-MpPreference -ControlledFolderAccessAllowedApplications ${psQuote(x)}`)];
+    if (all.length) await runPs(['-NoProfile', '-Command', all.map((c) => `try { ${c} -ErrorAction Stop } catch { }`).join('; ')]);
+    writeJson(KF_INSTALL_FILE, { version: v.version || null, ok: v.ok, reason: v.reason || null, asr: want.asr, cfa: want.cfa, time: new Date().toISOString() });
+    if (add.asr.length || add.cfa.length || del.asr.length || del.cfa.length) {
+      log('kfamily', v.ok ? 'info' : 'warn', {
+        action: v.ok ? 'install-trusted' : 'install-untrusted', version: v.version, reason: v.reason, file: v.file, added: add, removed: del,
+        reasons: [{ code: v.ok ? 'KFAMILY_INSTALL_OK' : 'KFAMILY_INSTALL_CHANGED', ar: v.ok ? `K Downloader ${v.version} المتسطّب هو النسخة الرسمية (كل ملفاته زي GitHub)، فأدوات التحميل بتاعته مسموح لها تحفظ في الفولدرات المحمية` : v.reason === 'not-installed' ? 'K Downloader مش متسطّب، فـ K Guard شال السماح اللي كان عامله له' : `ملف في K Downloader المتسطّب مش زي النسخة الرسمية (${v.file || v.reason})، فـ K Guard شال السماح لحد ما يتأكد تاني` }]
+      });
+    }
+  }
+}
+// Every 2 minutes: K Downloader's own update downloads are verified before its updater runs them, and any trusted
 // installer that changed or is gone loses its exclusion.
 let sweepN = 0;
 async function kfamilySweep() {
   const full = sweepN++ % 8 === 0; // every 8th sweep (~16 min) re-hashes every trusted installer
+  if (full) await kfamilyInstallTrust().catch((e) => log('engine', 'warn', { message: 'kfamily install check: ' + e.message }));
   const inst = readJson(path.join(DATA_DIR, 'install.json'), {});
   if (inst.localAppData) {
     const dir = path.join(inst.localAppData, 'K Downloader', 'updates');
@@ -264,33 +322,65 @@ function canaryPaths(inst) {
   for (const d of dirs) { try { if (fs.statSync(d).isDirectory()) for (const n of CANARY_NAMES) out.push(path.join(d, n)); } catch { } }
   return out;
 }
+// A folder on the decoy's own drive where the audit rule is put on a new decoy before it is moved into place.
+// canaries.ps1 (PowerShell) never touches a protected folder: Controlled Folder Access blocks powershell.exe there,
+// with a Defender toast each time. A move on the same drive keeps the audit rule, and the move is done by this
+// node.exe, which is allowed into protected folders. Admin-only, and never through a link.
+function stagingDir(target) {
+  const drive = path.parse(target).root;
+  const dir = lower(drive) === lower(path.parse(DATA_DIR).root) ? path.join(DATA_DIR, 'staging') : path.join(drive, '.kguard-staging');
+  if (require('./lib/core').hasReparse(dir)) throw new Error('link in staging path');
+  const fresh = !fs.existsSync(dir);
+  fs.mkdirSync(dir, { recursive: true });
+  if (fresh || !stagedDirs.has(lower(dir))) {
+    require('child_process').execFileSync('icacls.exe', [dir, '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F', '/Q'], { windowsHide: true, stdio: 'ignore' });
+    if (lower(path.dirname(dir)) === lower(drive)) { try { require('child_process').execFileSync('attrib.exe', ['+h', dir], { windowsHide: true, stdio: 'ignore' }); } catch { } }
+    stagedDirs.add(lower(dir));
+  }
+  return dir;
+}
+const stagedDirs = new Set();
 async function plantCanaries(reason) {
   const inst = readJson(path.join(DATA_DIR, 'install.json'), {});
   if (!inst.userHome) return;
-  restoringUntil = Date.now() + 60000;
+  restoringUntil = Date.now() + 120000;
   try {
-    const files = []; const todo = [];
+    const files = []; const todo = []; // todo: { target, staged }
     const before = new Set(arr(readJson(CANARY_LIST, [])).map(lower));
     for (const f of canaryPaths(inst)) {
       try {
         // This runs as SYSTEM inside the user's folders: a junction swapped in would make it write elsewhere.
         if (require('./lib/core').hasReparse(f)) { log('engine', 'warn', { message: 'ransomware bait skipped: link in path', file: f }); continue; }
         let same = false; try { same = fs.readFileSync(f, 'utf8') === CANARY_BODY; } catch { }
-        if (!same) {
-          // Rewrite in place (a hidden or read-only copy cannot be replaced by a plain create): open the existing one and truncate it.
-          if (fs.existsSync(f)) { const fd = fs.openSync(f, 'r+'); fs.ftruncateSync(fd, 0); fs.writeSync(fd, CANARY_BODY, 0); fs.closeSync(fd); }
-          else fs.writeFileSync(f, CANARY_BODY);
+        const exists = fs.existsSync(f);
+        if (exists && before.has(lower(f))) {
+          // Armed already: put the text back in place if it changed (the audit rule stays with the file).
+          if (!same) { const fd = fs.openSync(f, 'r+'); fs.ftruncateSync(fd, 0); fs.writeSync(fd, CANARY_BODY, 0); fs.closeSync(fd); }
+          files.push(f);
+          continue;
         }
-        files.push(f);
-        // Only new or rewritten decoys need the audit rule again. Re-running canaries.ps1 on armed ones made
-        // Controlled Folder Access block powershell.exe in D:\P R O every 30 minutes, each time with a Defender toast.
-        if (!same || !before.has(lower(f))) todo.push(f);
-      } catch { }
+        // New, or there but without the audit rule: build it in the staging folder, arm it there, move it in below.
+        const staged = path.join(stagingDir(f), crypto.randomBytes(8).toString('hex') + path.extname(f));
+        fs.writeFileSync(staged, CANARY_BODY);
+        todo.push({ target: f, staged });
+      } catch (e) { log('engine', 'warn', { message: 'ransomware bait: ' + e.message, file: f }); }
     }
-    let armed = files.filter((f) => !todo.includes(f));
+    const armed = files.slice();
     if (todo.length) {
-      const r = await runPs(['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'ps', 'canaries.ps1'), '-Files', todo.join('|')], 120000);
-      try { armed = armed.concat(arr(JSON.parse(String(r.stdout || '').trim() || '[]'))); } catch { }
+      const r = await runPs(['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'ps', 'canaries.ps1'), '-Files', todo.map((x) => x.staged).join('|'), '-Targets', todo.map((x) => x.target).join('|')], 120000);
+      let ok = []; try { ok = arr(JSON.parse(String(r.stdout || '').trim() || '[]')).map(lower); } catch { }
+      for (const x of todo) {
+        try {
+          if (ok.includes(lower(x.staged)) && !require('./lib/core').hasReparse(x.target)) {
+            // A read-only or hidden old copy cannot be replaced by a move: clear its attributes first.
+            if (fs.existsSync(x.target)) { try { fs.chmodSync(x.target, 0o666); } catch { } try { require('child_process').execFileSync('attrib.exe', ['-h', '-r', '-s', x.target], { windowsHide: true, stdio: 'ignore' }); } catch { } }
+            fs.renameSync(x.staged, x.target);
+            armed.push(x.target);
+          }
+        } catch (e) { log('engine', 'warn', { message: 'ransomware bait move: ' + e.message, file: x.target }); }
+        try { fs.rmSync(x.staged, { force: true }); } catch { }
+      }
+      files.push(...todo.map((x) => x.target));
     }
     writeJson(CANARY_LIST, armed);
     loadCanaries();
@@ -362,6 +452,65 @@ function startNetGuard() {
   return ng;
 }
 
+// ---------- 7. strengthening requests from the user's agent (engine/lib/requests.js) ----------
+// Only actions that make protection stronger, with arguments requests.js already checked. The same elevate.ps1 the
+// UAC path uses does the work, so both paths behave the same; weakening actions are never accepted here.
+const ELEVATE = path.join(__dirname, 'ps', 'elevate.ps1');
+let lastHarden = 0;
+async function elevateAsService(args, id) {
+  const report = path.join(DATA_DIR, `request-${id}.json`);
+  const r = await runPs(['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', ELEVATE, ...args, '-Report', report, '-By', 'K Guard service (request)'], 300000);
+  const rep = readJson(report, null); try { fs.rmSync(report, { force: true }); } catch { }
+  return { code: r.err ? (typeof r.err.code === 'number' ? r.err.code : 1) : 0, report: rep };
+}
+async function handleRequest(action, a, id) {
+  let out;
+  switch (action) {
+    case 'harden': {
+      // Re-applying takes a minute and changes nothing the second time: once every 5 minutes is plenty.
+      if (Date.now() - lastHarden < 5 * 60000) return { code: 0, report: { steps: [], note: 'recently-applied' } };
+      lastHarden = Date.now();
+      const rep = path.join(DATA_DIR, `request-${id}.json`);
+      const r = await runPs(['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'ps', 'harden.ps1'), '-Mode', 'Apply', ...profileArgs(), '-Report', rep], 300000);
+      out = { code: r.err ? 1 : 0, report: readJson(rep, null) }; try { fs.rmSync(rep, { force: true }); } catch { }
+      break;
+    }
+    case 'exception-remove': out = await elevateAsService(['-Action', 'RemoveException', '-File', a.id], id); break;
+    case 'defender-allow-remove':
+      // K Guard's own engine must stay allowed, or it could not quarantine a file out of a protected folder.
+      if (/^c:\\program files\\k guard\\/i.test(a.file)) return { code: 2, error: 'k-guard' };
+      out = await elevateAsService(['-Action', 'RemoveDefenderAllow', '-Kind', a.kind, '-File', a.file], id);
+      setTimeout(() => exportDefenderLists().catch(() => {}), 2000);
+      break;
+    case 'protect-folder-add':
+      out = await elevateAsService(['-Action', 'AddProtectedFolder', '-File', a.folder], id);
+      if (out.code === 0) setTimeout(() => { plantCanaries('folder-added').catch(() => {}); exportDefenderLists().catch(() => {}); }, 2000);
+      break;
+    case 'browser-lockdown': out = await elevateAsService(['-Action', 'BrowserLockdown'], id); break;
+    case 'browser-shield': out = await elevateAsService(['-Action', 'BrowserShield'], id); break;
+    case 'set-mode': out = await elevateAsService(['-Action', 'SetMode', '-Mode', 'strict'], id); break;
+    default: return { code: 2, error: 'not-allowed' };
+  }
+  log('request', 'info', { action: 'done', what: action, code: out.code, args: action === 'protect-folder-add' ? { folder: a.folder } : action === 'defender-allow-remove' ? { kind: a.kind, file: a.file } : undefined });
+  return out;
+}
+
+// ---------- 8. self-update (engine/lib/selfupdate.js) ----------
+// Only the installed copy updates itself: 10 minutes after start, then every 6 hours. Signed by K Guard's key or
+// nothing happens; no window and no prompt either way.
+let updating = false;
+async function updateTick() {
+  const core = require('./lib/core');
+  if (!core.INSTALLED || updating) return;
+  updating = true;
+  try {
+    const su = require('./lib/selfupdate');
+    su.cleanup(ROOT);
+    const r = await su.checkAndApply({ root: ROOT, dataDir: DATA_DIR, current: core.VERSION, log: (action, severity, d) => log('update', severity, { action, ...d }) });
+    if (r.status === 'error') log('update', 'info', { action: 'check-failed', error: r.error });
+  } finally { updating = false; }
+}
+
 // ---------- main ----------
 function startEvents() {
   const child = spawn(PS, psArgs('watch-events.ps1'), { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -392,7 +541,10 @@ function main() {
   process.on('unhandledRejection', (e) => log('engine', 'error', { message: 'unhandled: ' + (e && e.stack) }));
   fs.mkdirSync(DATA_DIR, { recursive: true });
   log('engine', 'info', { message: 'K Guard system service started', version: require('./lib/core').VERSION });
+  // Read by the self-updater's health check (and the dashboard): which version is running, since when.
+  try { writeJson(path.join(DATA_DIR, 'service-version.json'), { version: require('./lib/core').VERSION, pid: process.pid, time: new Date().toISOString() }); fs.writeFileSync(HEART, new Date().toISOString()); } catch { }
   startEvents();
+  try { require('./lib/requests').serve(handleRequest, { log: (what, d) => log('request', 'warn', { action: what, ...d }) }); } catch (e) { log('engine', 'error', { message: 'request channel: ' + e.message }); }
   setInterval(() => fs.writeFileSync(HEART, new Date().toISOString()), 30000).unref;
   setInterval(() => keepProtections('periodic').catch(() => {}), 5 * 60000);
   setTimeout(() => exportDefenderLists().catch(() => {}), 50000);
@@ -400,6 +552,8 @@ function main() {
   setInterval(() => kfamilySweep().catch(() => {}), 2 * 60000);
   setInterval(() => exportDefenderLists().catch(() => {}), 10 * 60000);
   setInterval(watchdog, 60000);
+  setTimeout(() => updateTick().catch(() => {}), 10 * 60000);
+  setInterval(() => updateTick().catch(() => {}), 6 * 3600000);
   // Keep the read-audit rule on the browser files (Chrome replaces "Local State" when it saves).
   const refreshAudit = async () => {
     const inst = readJson(path.join(DATA_DIR, 'install.json'), {});

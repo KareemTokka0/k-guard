@@ -322,20 +322,25 @@ function judgeContext(app, scanOut = {}, programs = []) {
 
 // ---------- runners (injectable) ----------
 
+// -File with plain arguments (execFile passes each one as it is): names and paths are data, never code, and there
+// is no -EncodedCommand (what malware uses to hide what it runs).
 function runPsScript(script, params, timeout = 180000) {
-  const cmd = `& ${psQuote(path.join(PS_DIR, script))} ` + Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== false)
-    .map(([k, v]) => (v === true ? `-${k}` : `-${k} ${psQuote(v)}`)).join(' ');
-  return new Promise((resolve) => execFile(PS, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(cmd, 'utf16le').toString('base64')],
+  const args = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(PS_DIR, script)];
+  for (const [k, v] of Object.entries(params)) {
+    if (v === undefined || v === null || v === false) continue;
+    if (v === true) args.push('-' + k); else args.push('-' + k, String(v));
+  }
+  return new Promise((resolve) => execFile(PS, args,
     { windowsHide: true, timeout, maxBuffer: 32 * 1024 * 1024 }, (err, stdout, stderr) => resolve({ err, stdout: String(stdout || ''), stderr: String(stderr || '') })));
 }
 const parseJson = (s, fb) => { try { const i = s.indexOf('{'); return i < 0 ? fb : JSON.parse(s.slice(i)); } catch { return fb; } };
 
-// Starts a program through Start-Process (so an uninstaller that needs admin gets its own UAC prompt) and
-// waits for it and its children.
+// Starts a program through Start-Process (engine\ps\start.ps1, so an uninstaller that needs admin gets its own UAC
+// prompt) and waits for it and its children.
 function runProcess(file, args) {
-  const cmd = `try { $a = @{ FilePath = ${psQuote(file)}; Wait = $true; PassThru = $true; ErrorAction = 'Stop' }; ` +
-    (args ? `$a.ArgumentList = ${psQuote(args)}; ` : '') + `$p = Start-Process @a; exit $p.ExitCode } catch { if ($_.Exception.Message -match 'canceled|cancelled|1223') { exit 1223 }; exit 9009 }`;
-  return new Promise((resolve) => execFile(PS, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(cmd, 'utf16le').toString('base64')],
+  const a = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(PS_DIR, 'start.ps1'), '-FilePath', file];
+  if (args) a.push('-Arguments', args);
+  return new Promise((resolve) => execFile(PS, a,
     { windowsHide: true, timeout: 3 * 3600 * 1000 }, (err) => resolve({ code: err ? (typeof err.code === 'number' ? err.code : 1) : 0 })));
 }
 

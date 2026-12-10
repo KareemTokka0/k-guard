@@ -3,3 +3,4 @@ bin/node.exe
 runtime/
 tests/sim/out/
 node_modules/
+dist/

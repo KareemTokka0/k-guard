@@ -82,6 +82,32 @@ async function isOfficialFolder(dir, installDir, version, opts = {}) {
   return true;
 }
 
+// The whole installed K Downloader: every program file (.exe, .dll, .node) the release lists matches its checksum,
+// and the install folder holds no program file the release does not list (NSIS writes its own uninstaller at install
+// time, so that one name is expected). Only then may its folders get Defender exclusions.
+// { ok, version, exes (full paths of the official .exe files), reason, file }
+const PROGRAM_FILE = /\.(exe|dll|node)$/i;
+const INSTALL_EXTRA = new Set(['uninstall k downloader.exe']);
+async function verifyInstall(installDir, version, opts = {}) {
+  if (!version) return { ok: false, reason: 'not-installed' };
+  const files = await manifest(version, opts);
+  if (!files) return { ok: false, version, reason: 'no-manifest' };
+  const listed = new Set(Object.keys(files).map(lower));
+  let found = []; try { found = fs.readdirSync(installDir, { recursive: true }).filter((n) => PROGRAM_FILE.test(n)); } catch { return { ok: false, version, reason: 'unreadable' }; }
+  for (const n of found) {
+    const rel = lower(String(n).split(path.sep).join('/'));
+    if (!listed.has(rel) && !INSTALL_EXTRA.has(rel)) return { ok: false, version, reason: 'extra', file: n };
+  }
+  const exes = [];
+  for (const rel of Object.keys(files).filter((r) => PROGRAM_FILE.test(r))) {
+    const full = path.join(installDir, ...rel.split('/'));
+    if (!fs.existsSync(full)) continue; // an optional part not installed is not a risk
+    if (!(await isOfficialFile(full, installDir, version, opts))) return { ok: false, version, reason: 'changed', file: rel };
+    if (/\.exe$/i.test(rel)) exes.push(full);
+  }
+  return { ok: true, version, exes };
+}
+
 // A trust check bound to this PC's K Downloader: localAppData of the user, and a way to read the exe's version
 // (the worker's 'version' call). Re-reads the version every 10 minutes (updates).
 function createTrust({ localAppData, readVersion, fetcher } = {}) {
@@ -98,8 +124,9 @@ function createTrust({ localAppData, readVersion, fetcher } = {}) {
     installDir,
     async file(p) { if (!lower(p).startsWith(lower(installDir) + '\\')) return false; const v = await version(); return v ? isOfficialFile(p, installDir, v, { fetcher }) : false; },
     async folder(d) { if (!lower(d).startsWith(lower(installDir) + '\\')) return false; const v = await version(); return v ? isOfficialFolder(d, installDir, v, { fetcher }) : false; },
+    async install() { return verifyInstall(installDir, await version(), { fetcher }); },
     version
   };
 }
 
-module.exports = { REPO, INSTALLER, verifyInstaller, manifest, isOfficialFile, isOfficialFolder, createTrust, sha256File, _cache: cache };
+module.exports = { REPO, INSTALLER, verifyInstaller, verifyInstall, manifest, isOfficialFile, isOfficialFolder, createTrust, sha256File, _cache: cache };

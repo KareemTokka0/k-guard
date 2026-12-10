@@ -7,7 +7,8 @@
 #   -Action AddException -Kind process|net|cam|file -File <path> [-Hash] [-Note]   admin-only exceptions list
 #   -Action RemoveException -File <exception id>
 #   -Action RemoveDefenderAllow -Kind asr|cfa -File <path>
-param([string]$Action, [string]$Kind, [string]$File, [string]$Mode, [string]$Hash = '', [string]$Note = '', [string]$Report = '', [string]$DataDir = '')
+# -By: who asked, for the audit log (the system service runs strengthening actions for the user: 'K Guard service').
+param([string]$Action, [string]$Kind, [string]$File, [string]$Mode, [string]$Hash = '', [string]$Note = '', [string]$Report = '', [string]$DataDir = '', [string]$By = '')
 if (-not $DataDir) { $DataDir = Join-Path $env:ProgramData 'K Guard' }  # tests pass a temp folder
 # PowerShell 5.1 hands a parsed JSON array down the pipeline as ONE object: @(... | ConvertFrom-Json) would nest the
 # whole old list inside the new one. Read-List enumerates it properly.
@@ -20,13 +21,14 @@ $hosts = 'powershell.exe', 'powershell_ise.exe', 'pwsh.exe', 'cmd.exe', 'wscript
   'regsvr32.exe', 'msbuild.exe', 'installutil.exe', 'regasm.exe', 'regsvcs.exe', 'certutil.exe', 'bitsadmin.exe', 'forfiles.exe',
   'wmic.exe', 'conhost.exe', 'python.exe', 'pythonw.exe', 'node.exe', 'java.exe', 'javaw.exe', 'autoit3.exe'
 $log = Join-Path $DataDir 'user-allowed.jsonl'
-function Write-Audit($o) { $o['time'] = (Get-Date).ToString('o'); $o['user'] = $env:USERNAME; ($o | ConvertTo-Json -Compress) | Add-Content -LiteralPath $log -Encoding UTF8 }
+if (-not $By) { $By = $env:USERNAME }
+function Write-Audit($o) { $o['time'] = (Get-Date).ToString('o'); $o['user'] = $By; ($o | ConvertTo-Json -Compress) | Add-Content -LiteralPath $log -Encoding UTF8 }
 $code = 1
 try {
   if ($Action -eq 'SetMode') {
     if ('strict', 'audit' -notcontains $Mode) { throw "unknown mode $Mode" }
     $pol = Join-Path $DataDir 'policy.json'
-    ([ordered]@{ mode = $Mode; changed = (Get-Date).ToString('o'); by = $env:USERNAME } | ConvertTo-Json -Compress) | Set-Content -LiteralPath $pol -Encoding UTF8
+    ([ordered]@{ mode = $Mode; changed = (Get-Date).ToString('o'); by = $By } | ConvertTo-Json -Compress) | Set-Content -LiteralPath $pol -Encoding UTF8
     Step 'mode' 'ok' $Mode
     Write-Audit ([ordered]@{ kind = 'mode'; mode = $Mode })
   } elseif ($Action -eq 'BrowserLockdown') {
@@ -69,7 +71,7 @@ try {
       $hash = $Hash
       if (-not $hash -and (Test-Path -LiteralPath $File -PathType Leaf)) { $hash = (Get-FileHash -LiteralPath $File -Algorithm SHA256).Hash.ToLower() }
       $list = @($list | Where-Object { -not ($_.kind -eq $Kind -and $_.path -eq $File) })
-      $list += [ordered]@{ id = [guid]::NewGuid().ToString('N').Substring(0, 12); kind = $Kind; path = $File; sha256 = $hash; note = $Note; time = (Get-Date).ToString('o'); by = $env:USERNAME }
+      $list += [ordered]@{ id = [guid]::NewGuid().ToString('N').Substring(0, 12); kind = $Kind; path = $File; sha256 = $hash; note = $Note; time = (Get-Date).ToString('o'); by = $By }
       Step 'exception' 'ok' "$Kind $File"
       Write-Audit ([ordered]@{ kind = 'exception-add'; what = $Kind; file = $File; sha256 = $hash })
     } else {
@@ -114,7 +116,7 @@ try {
     if ($File -notmatch '^[a-p]{32}$') { throw 'bad extension id' }
     $tf = Join-Path $DataDir 'trusted-extensions.json'
     $list = @(Read-List $tf)
-    if (-not ($list | Where-Object { $_.id -eq $File })) { $list += [ordered]@{ id = $File; time = (Get-Date).ToString('o'); by = $env:USERNAME } }
+    if (-not ($list | Where-Object { $_.id -eq $File })) { $list += [ordered]@{ id = $File; time = (Get-Date).ToString('o'); by = $By } }
     ConvertTo-Json @($list) -Compress | Set-Content -LiteralPath $tf -Encoding UTF8
     Step 'trust' 'ok' $File
     Write-Audit ([ordered]@{ kind = 'trust-extension'; id = $File })
@@ -128,7 +130,7 @@ try {
     $ef = Join-Path $DataDir 'exceptions.json'
     $list = @(Read-List $ef)
     $list = @($list | Where-Object { -not ($_.kind -eq 'net' -and $_.path -eq $File) })
-    $list += [ordered]@{ id = [guid]::NewGuid().ToString('N').Substring(0, 12); kind = 'net'; path = $File; sha256 = $(if (Test-Path -LiteralPath $File -PathType Leaf) { (Get-FileHash -LiteralPath $File -Algorithm SHA256).Hash.ToLower() } else { '' }); note = 'unblock'; time = (Get-Date).ToString('o'); by = $env:USERNAME }
+    $list += [ordered]@{ id = [guid]::NewGuid().ToString('N').Substring(0, 12); kind = 'net'; path = $File; sha256 = $(if (Test-Path -LiteralPath $File -PathType Leaf) { (Get-FileHash -LiteralPath $File -Algorithm SHA256).Hash.ToLower() } else { '' }); note = 'unblock'; time = (Get-Date).ToString('o'); by = $By }
     ConvertTo-Json @($list) -Depth 3 | Set-Content -LiteralPath $ef -Encoding UTF8
     Write-Audit ([ordered]@{ kind = 'unblock'; file = $File })
   } elseif ($Action -eq 'AllowFile') {

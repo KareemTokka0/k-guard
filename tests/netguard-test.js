@@ -210,13 +210,15 @@ const conn = (w, pid, p, remote, port = 443) => { w.procs[pid] = p; w.conns.push
 
   await t('real firewall module: refuses protected paths without running anything, quotes safely', async () => {
     const ran = [];
-    const fw = createFirewall({ run: async (script) => { ran.push(script); return { err: null, stdout: 'added', stderr: '' }; } });
+    const fw = createFirewall({ run: async (action, params) => { ran.push({ action, params }); return { err: null, stdout: 'added', stderr: '' }; } });
     const r = await fw.blockProgram('C:\\Windows\\System32\\rundll32.exe', 'x');
     assert(r.refused === 'windows' && ran.length === 0, 'ran for a Windows path');
     const evil = U + "\\AppData\\Roaming\\it's here\\a.exe";
     const r2 = await fw.blockProgram(evil, "reason with ' quote");
     assert(r2.ok && ran.length === 1, 'block not run');
-    assert(ran[0].includes(psQuote(evil)) && ran[0].includes("it''s here") && /-Group 'K Guard'/.test(ran[0]) && /-Direction Outbound -Action Block/.test(ran[0]), 'bad command');
+    assert(ran[0].action === 'Block' && ran[0].params.Program === evil && ran[0].params.Group === 'K Guard' && ran[0].params.Description === "reason with ' quote", 'bad call');
+    const src = fs.readFileSync(path.join(__dirname, '..', 'engine', 'lib', 'firewall.js'), 'utf8');
+    assert(!/EncodedCommand',/.test(src), 'firewall.js still builds -EncodedCommand');
     assert(psQuote("a'b") === "'a''b'", 'psQuote');
   });
 

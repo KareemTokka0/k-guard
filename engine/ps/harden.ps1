@@ -41,17 +41,14 @@ $ASR = [ordered]@{
   '92e97fa1-2edf-4476-bdd6-9dd0b4dddc7b' = 1  # Win32 API calls from Office macros
   'c1db55ab-c21a-4637-bb3f-a12568109d35' = 1  # advanced ransomware protection
 }
-# Programs K Guard's family needs that the prevalence rule would block (unsigned, updated often).
+# Programs the prevalence rule would block (unsigned, updated often). K Downloader is not listed here: the system
+# service adds its folders (and lets its downloaders into protected folders) only while every program file of the
+# installed copy matches the checksums its GitHub release published (engine\lib\kfamily.js, kfamilyInstallTrust).
 $asrExclusions = @(
-  (Join-Path $LocalAppData 'Programs\K Downloader\'),
-  (Join-Path $LocalAppData 'K Downloader\'),
   (Join-Path $LocalAppData 'Claude-Data\')
 ) | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Container) }  # the folder itself must exist (Split-Path of 'x\' returns the grandparent)
 # Apps allowed to write into protected folders (signed, well-known ones are allowed by Windows automatically).
-$cfaApps = @(
-  (Join-Path $LocalAppData 'Programs\K Downloader\K Downloader.exe')
-) + @(Get-ChildItem -Path (Join-Path $LocalAppData 'Programs\K Downloader\resources\payload\bin'), (Join-Path $LocalAppData 'K Downloader\bin') -Filter *.exe -Recurse -ErrorAction SilentlyContinue | ForEach-Object FullName) +
-  @(Get-ChildItem -Path (Join-Path $LocalAppData 'Claude-Data') -Filter claude.exe -Recurse -ErrorAction SilentlyContinue | ForEach-Object FullName) +
+$cfaApps = @(Get-ChildItem -Path (Join-Path $LocalAppData 'Claude-Data') -Filter claude.exe -Recurse -ErrorAction SilentlyContinue | ForEach-Object FullName) +
   # K Guard's own engine (Program Files, admin-only): it must be able to quarantine a file out of a protected folder.
   @((Join-Path $env:ProgramFiles 'K Guard\bin\node.exe')) +
   # Developer tools used to work inside the protected folders (Git, Node). They are interpreters, so the system

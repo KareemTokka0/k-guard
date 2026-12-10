@@ -10,14 +10,25 @@ param(
   [string]$UserName = $env:USERNAME,
   [string]$ProtectFolders = '',
   [switch]$NoHarden,
-  [string]$LogFile = ''
+  [string]$LogFile = '',
+  # Progress for the setup window (setup\setup.ps1): one JSON line per step.
+  [string]$StatusFile = '',
+  # Inno Setup registers K Guard in Apps & features itself.
+  [switch]$NoUninstallEntry
 )
 $ErrorActionPreference = 'Stop'
 $src = $PSScriptRoot
 $dest = Join-Path $env:ProgramFiles 'K Guard'
 $data = Join-Path $env:ProgramData 'K Guard'
 $report = [ordered]@{ time = (Get-Date).ToString('o'); steps = New-Object System.Collections.ArrayList; selfTest = [ordered]@{} }
-function Step($n, $ok, $d) { [void]$report.steps.Add([ordered]@{ step = $n; ok = [bool]$ok; detail = "$d" }); Write-Host ("[{0}] {1} {2}" -f $(if ($ok) { 'OK' } else { '!!' }), $n, $d) }
+function Write-Status($n, $ok, $d) {
+  if (-not $StatusFile) { return }
+  try { ([ordered]@{ step = $n; ok = [bool]$ok; detail = "$d"; time = (Get-Date).ToString('o') } | ConvertTo-Json -Compress) | Add-Content -LiteralPath $StatusFile -Encoding UTF8 } catch { }
+}
+function Step($n, $ok, $d) {
+  [void]$report.steps.Add([ordered]@{ step = $n; ok = [bool]$ok; detail = "$d" }); Write-Host ("[{0}] {1} {2}" -f $(if ($ok) { 'OK' } else { '!!' }), $n, $d)
+  Write-Status $n $ok $d
+}
 
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $isAdmin) {
@@ -50,6 +61,7 @@ if ($missing.Count -or -not $nodeSig -or $nodeSig.Status -ne 'Valid' -or $nodeSi
   exit 1
 }
 
+Write-Status 'start' $true $src
 # ---------- stop a running copy ----------
 # (Windows PowerShell 5.1 turns a native command's redirected stderr into a terminating error under 'Stop', and
 # schtasks writes to stderr when the task does not exist yet, so run it with 'Continue'.)
@@ -64,7 +76,7 @@ Start-Sleep -Milliseconds 800
 # ---------- 1. files ----------
 try {
   New-Item -ItemType Directory -Force -Path $dest | Out-Null
-  foreach ($d in 'bin', 'engine', 'ui') { robocopy (Join-Path $src $d) (Join-Path $dest $d) /MIR /NFL /NDL /NJH /NJS /NP | Out-Null; if ($LASTEXITCODE -ge 8) { throw "robocopy $d failed ($LASTEXITCODE)" } }
+  foreach ($d in 'bin', 'engine', 'ui', 'setup') { if (-not (Test-Path -LiteralPath (Join-Path $src $d))) { continue }; robocopy (Join-Path $src $d) (Join-Path $dest $d) /MIR /NFL /NDL /NJH /NJS /NP | Out-Null; if ($LASTEXITCODE -ge 8) { throw "robocopy $d failed ($LASTEXITCODE)" } }
   foreach ($f in 'install.ps1', 'uninstall.ps1', 'CLAUDE.md') { if (Test-Path (Join-Path $src $f)) { Copy-Item (Join-Path $src $f) $dest -Force } }
   # Program Files inherits admin-only write; make sure nothing below grants users more.
   icacls $dest /reset /T /Q | Out-Null
@@ -77,6 +89,13 @@ try {
   icacls $data /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' /Q | Out-Null
   # Quarantine: users may not even read it.
   icacls (Join-Path $data 'Quarantine') /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /Q | Out-Null
+  # Request channel to the system service (engine\lib\requests.js): users may drop a request file in "requests" (they
+  # cannot list or read anyone else's), and read the answers in "responses". The service only ever carries out
+  # actions that strengthen protection; anything that weakens it still needs Windows' administrator prompt.
+  $rq = Join-Path $data 'requests'; $rs = Join-Path $data 'responses'
+  New-Item -ItemType Directory -Force -Path $rq, $rs | Out-Null
+  icacls $rq /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(WD)' '*S-1-3-0:(OI)(IO)(R,W,D)' /Q | Out-Null
+  icacls $rs /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' /Q | Out-Null
   # Keep the folders the user added from the dashboard on an update; a first install starts with D:\P R O.
   if (-not $ProtectFolders) {
     $old = @(); $oldFile = Join-Path $data 'install.json'
@@ -166,10 +185,33 @@ try {
   $s.TargetPath = Join-Path $env:SystemRoot 'System32\conhost.exe'
   $s.Arguments = "--headless `"$node`" `"$(Join-Path $dest 'engine\agent.js')`" --open"
   $s.WorkingDirectory = $dest; $s.Description = 'K Guard'
-  $s.IconLocation = Join-Path $env:SystemRoot 'System32\shell32.dll,77'
+  $ico = Join-Path $dest 'ui\kguard.ico'
+  $s.IconLocation = if (Test-Path -LiteralPath $ico) { "$ico,0" } else { Join-Path $env:SystemRoot 'System32\shell32.dll,77' }
   $s.Save()
   Step 'shortcut' $true $lnk
 } catch { Step 'shortcut' $false $_.Exception.Message }
+
+# Apps & features entry: name, icon, version, publisher, and "Uninstall" opens K Guard's own uninstall window.
+if (-not $NoUninstallEntry) {
+  try {
+    $u = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\K Guard'
+    New-Item -Path $u -Force | Out-Null
+    $psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $setupPs = Join-Path $dest 'setup\setup.ps1'
+    $ver = (Get-Content (Join-Path $dest 'engine\lib\core.js') -Raw | Select-String "VERSION = '([^']+)'").Matches[0].Groups[1].Value
+    $kb = [int]((Get-ChildItem -LiteralPath $dest -Recurse -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum / 1KB)
+    $vals = [ordered]@{
+      DisplayName = 'K Guard'; DisplayVersion = $ver; Publisher = 'Kareem Waheed'; InstallLocation = $dest
+      DisplayIcon = (Join-Path $dest 'ui\kguard.ico'); URLInfoAbout = 'https://github.com/KareemTokka0/k-guard'
+      UninstallString = "`"$psExe`" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$setupPs`" -Uninstall"
+      Comments = 'حارس أمان فوق Microsoft Defender'
+    }
+    foreach ($k in $vals.Keys) { New-ItemProperty -Path $u -Name $k -Value $vals[$k] -PropertyType String -Force | Out-Null }
+    foreach ($k in 'NoModify', 'NoRepair') { New-ItemProperty -Path $u -Name $k -Value 1 -PropertyType DWord -Force | Out-Null }
+    New-ItemProperty -Path $u -Name 'EstimatedSize' -Value $kb -PropertyType DWord -Force | Out-Null
+    Step 'apps-and-features' $true $ver
+  } catch { Step 'apps-and-features' $false $_.Exception.Message }
+}
 
 # ---------- 5. start and self-test ----------
 # Stop a development copy of the agent so the installed one owns the dashboard port.
@@ -201,6 +243,9 @@ $targets = @('Login Data', 'Web Data') | ForEach-Object { Join-Path $profileDir 
 if ($targets) {
   $tdir = Join-Path $env:TEMP 'KGuardSelfTest'; New-Item -ItemType Directory -Force $tdir | Out-Null
   $tnode = Join-Path $tdir 'kg-selftest.exe'; Copy-Item $node $tnode -Force
+  # Tell the system service this exact file is our test (admin-only folder, 2 minutes): it still kills it, but
+  # logs it quietly instead of showing a "passwords stolen" alert.
+  try { ([ordered]@{ path = $tnode; until = (Get-Date).ToUniversalTime().AddMinutes(2).ToString('o') } | ConvertTo-Json -Compress) | Set-Content -LiteralPath (Join-Path $data 'selftest.json') -Encoding UTF8 } catch { }
   # Opens the first file it can and reads 16 bytes, then waits. Exit code 3 = every file was locked (no read happened).
   $js = "const fs=require('fs');let ok=false;for(const f of process.argv.slice(1)){try{const fd=fs.openSync(f,'r');fs.readSync(fd,Buffer.alloc(16),0,16,0);ok=true;break}catch(e){}}if(!ok)process.exit(3);setTimeout(()=>{},20000)"
   $tp = Start-Process -FilePath $tnode -ArgumentList (@('-e', "`"$js`"") + @($targets | ForEach-Object { "`"$_`"" })) -PassThru -WindowStyle Hidden
@@ -210,6 +255,7 @@ if ($targets) {
   else { $st.credentialGuard = 'killed the test program' }
   Start-Sleep -Milliseconds 500
   Remove-Item $tdir -Recurse -Force -ErrorAction SilentlyContinue
+  Remove-Item (Join-Path $data 'selftest.json') -Force -ErrorAction SilentlyContinue
 } else { $st.credentialGuard = 'skipped (no Chrome profile)' }
 
 $ok = $st.systemService -and $st.agent -and $st.asrRules -ge 15 -and $st.controlledFolders -eq 1 -and $st.networkProtection -eq 1 -and ($st.credentialGuard -notmatch 'NOT')

@@ -24,6 +24,7 @@ const updater = require('./lib/updater');
 const browsers = require('./lib/browsers');
 const exceptions = require('./lib/exceptions');
 const uninstaller = require('./lib/uninstall');
+const requests = require('./lib/requests');
 let picking = false;
 let unPrograms = []; const unScans = new Map(); // keyPath -> last leftover scan (clean only removes what it found)
 // Settings the dashboard may change without an administrator: only ones that make protection stronger or are
@@ -109,6 +110,8 @@ function tailSystemEvents() {
     for (const line of buf.toString('utf8').split('\n')) {
       let ev; try { ev = JSON.parse(line); } catch { continue; }
       record(ev.type, ev.severity, { ...ev, fromSystem: true });
+      if (ev.selfTest) continue; // the installer's own credential test: logged, never a notification
+      if (ev.type === 'update' && ev.action === 'updated') { bus.emit('alert', { kind: 'update', title: `K Guard اتحدّث لـ ${ev.to}`, body: 'التحديث اتسطّب لوحده واتأكدنا إنه بتوقيعنا. مفيش حاجة مطلوبة منك.' }); continue; }
       if (ev.severity === 'critical' || ev.severity === 'danger') bus.emit('alert', { kind: ev.type, title: SYS_TITLES[ev.type] || 'K Guard رجّع الحماية', body: ((ev.reasons || [])[0] || {}).ar || ev.action });
       // A K Downloader installer Windows had blocked was verified against GitHub: tell the user to run it again.
       else if (ev.type === 'kfamily' && ev.severity === 'warn') bus.emit('alert', { kind: 'kfamily', title: 'K Downloader: النسخة الرسمية اتأكدت', body: ((ev.reasons || [])[0] || {}).ar || '' });
@@ -197,14 +200,14 @@ async function action(name, args = {}) {
     }
     case 'exception-remove': {
       const id = String(args.id || ''); if (!/^[0-9a-f]{6,40}$/i.test(id)) throw new Error('bad-id');
-      const r = await runElevated('elevate', ['-Action', 'RemoveException', '-File', id]);
+      const r = await strengthen('exception-remove', { id }, ['-Action', 'RemoveException', '-File', id]);
       if (r.code === 0) record('settings', 'info', { action: 'exception-removed', id });
       return { ok: r.code === 0, declined: r.declined };
     }
     case 'defender-allow-remove': {
       const kind = args.kind === 'cfa' ? 'cfa' : args.kind === 'asr' ? 'asr' : null; const file = String(args.file || '');
       if (!kind || !/^[a-z]:\\/i.test(file)) throw new Error('bad-args');
-      const r = await runElevated('elevate', ['-Action', 'RemoveDefenderAllow', '-Kind', kind, '-File', file]);
+      const r = await strengthen('defender-allow-remove', { kind, file }, ['-Action', 'RemoveDefenderAllow', '-Kind', kind, '-File', file]);
       return { ok: r.code === 0, declined: r.declined };
     }
     // ---- complete uninstaller (engine/lib/uninstall.js) ----
@@ -241,7 +244,8 @@ async function action(name, args = {}) {
       if (!/^[a-z]:\\[^\r\n\0"]+$/i.test(dir)) throw new Error('bad-path');
       const adding = name === 'protect-folder-add';
       if (adding && !(fs.existsSync(dir) && fs.statSync(dir).isDirectory())) throw new Error('missing');
-      const r = await runElevated('elevate', ['-Action', adding ? 'AddProtectedFolder' : 'RemoveProtectedFolder', '-File', dir]);
+      // Adding a folder strengthens (the service does it, no prompt); removing one weakens (Windows asks).
+      const r = adding ? await strengthen('protect-folder-add', { folder: dir }, ['-Action', 'AddProtectedFolder', '-File', dir]) : await runElevated('elevate', ['-Action', 'RemoveProtectedFolder', '-File', dir]);
       const failed = r.report && (r.report.steps.find((s) => s.status === 'failed') || {}).detail;
       if (r.code === 0) {
         saveSettings({ protectFolders: protectedFolders() });
@@ -270,14 +274,14 @@ async function action(name, args = {}) {
     case 'settings-get': return pickSettings();
     case 'settings-set': return setSettings(args || {});
     case 'delete-quarantined': { if (!(await decide.confirmElevated())) return { ok: false, declined: true }; quarantine.remove(args.id); return { ok: true }; } // evidence: only with an admin's OK
-    case 'harden': return runElevated('harden', ['-Mode', 'Apply', '-UserHome', process.env.USERPROFILE, '-LocalAppData', process.env.LOCALAPPDATA, '-ProtectFolders', (settings.protectFolders || []).join('|')]);
+    case 'harden': return (await viaService('harden', {})) || runElevated('harden', ['-Mode', 'Apply', '-UserHome', process.env.USERPROFILE, '-LocalAppData', process.env.LOCALAPPDATA, '-ProtectFolders', (settings.protectFolders || []).join('|')]);
     case 'unharden': return runElevated('harden', ['-Mode', 'Restore', '-UserHome', process.env.USERPROFILE, '-LocalAppData', process.env.LOCALAPPDATA]);
     case 'set-mode': {
       if (args.mode !== 'audit' && args.mode !== 'strict') return { ok: false };
       if (args.mode === settings.mode) return { ok: true, mode: settings.mode };
       if (core.INSTALLED) {
         // The mode lives in an admin-only file, so both directions need Windows' approval.
-        const r = await runElevated('elevate', ['-Action', 'SetMode', '-Mode', args.mode]);
+        const r = args.mode === 'strict' ? await strengthen('set-mode', { mode: 'strict' }, ['-Action', 'SetMode', '-Mode', 'strict']) : await runElevated('elevate', ['-Action', 'SetMode', '-Mode', args.mode]);
         if (r.code !== 0) return { ok: false, declined: r.declined };
       } else {
         if (args.mode === 'audit' && !(await decide.confirmElevated())) return { ok: false };
@@ -306,7 +310,7 @@ async function action(name, args = {}) {
       const s = vault.session(); if (!s) throw new Error('vault-locked');
       return breach.weakAndReused(s.secrets());
     }
-    case 'browser-lockdown': { const r = await runElevated('elevate', ['-Action', 'BrowserLockdown']); return { ok: r.code === 0, declined: r.declined }; }
+    case 'browser-lockdown': { const r = await strengthen('browser-lockdown', {}, ['-Action', 'BrowserLockdown']); return { ok: r.code === 0, declined: r.declined }; }
     // ----- network -----
     case 'lan-scan': lastLan = await lanscan.run({ timeoutMs: 60000 }); try { writeJson(path.join(DATA_DIR, 'last-lan-scan.json'), lastLan); } catch { } return lastLan;
     case 'lan-last': return lastLan;
@@ -337,7 +341,7 @@ async function action(name, args = {}) {
       return { shield, lockdown, ublockInstalled: !!ublock || shield, extensions: extensions.filter((x) => x.id !== browsers.UBOL_CHROME), shortcuts, time: new Date().toISOString() };
     }
     case 'browser-shield': {
-      const r = await runElevated('elevate', ['-Action', args.on === false ? 'BrowserShieldOff' : 'BrowserShield']);
+      const r = args.on === false ? await runElevated('elevate', ['-Action', 'BrowserShieldOff']) : await strengthen('browser-shield', { on: true }, ['-Action', 'BrowserShield']);
       if (r.code === 0) record('settings', 'info', { action: args.on === false ? 'browser-shield-off' : 'browser-shield-on' });
       return { ok: r.code === 0, declined: r.declined };
     }
@@ -385,6 +389,16 @@ async function action(name, args = {}) {
     default: throw new Error('unknown action');
   }
 }
+
+// Strengthening actions go to the SYSTEM service (no prompt); without an answering service (older install, stopped)
+// they fall back to the administrator prompt. Weakening actions never come here: they call runElevated directly.
+async function viaService(name, args) {
+  const r = await requests.send(name, args).catch(() => null);
+  if (!r) return null;
+  record('fix', r.code === 0 ? 'info' : 'warn', { action: 'service-' + name, code: r.code, error: r.error || undefined, failed: r.report && Array.isArray(r.report.steps) ? r.report.steps.filter((s) => s.status === 'failed') : null });
+  return { code: r.code, declined: false, report: r.report, viaService: true };
+}
+async function strengthen(name, args, elevateArgs) { return (await viaService(name, args)) || runElevated('elevate', elevateArgs); }
 
 // Runs a K Guard script as administrator (Windows asks the user). Returns the JSON report it wrote.
 function runElevated(script, args) {

@@ -29,40 +29,35 @@ function isProtectedPath(p) {
   return null;
 }
 
-// Runs one PowerShell command, passed as -EncodedCommand (UTF-16LE base64), so quotes and Arabic survive.
-function defaultRun(script, timeout = 60000) {
-  return new Promise((resolve) => execFile(PS, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')],
-    { windowsHide: true, timeout, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => resolve({ err, stdout: String(stdout || ''), stderr: String(stderr || '') })));
+// Runs engine\ps\firewall.ps1 with -File and plain arguments (execFile passes each one as it is), so a quote or
+// Arabic in a file name is data, never code. No -EncodedCommand: that is what malware uses to hide what it runs.
+function defaultRun(action, params = {}, timeout = 60000) {
+  const args = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, '..', 'ps', 'firewall.ps1'), '-Action', action];
+  for (const [k, v] of Object.entries(params)) if (v != null && v !== '') args.push('-' + k, String(v));
+  return new Promise((resolve) => execFile(PS, args, { windowsHide: true, timeout, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => resolve({ err, stdout: String(stdout || ''), stderr: String(stderr || '') })));
 }
 
 function createFirewall(opts = {}) {
   const run = opts.run || defaultRun;
-  const findRules = (p) => `@(Get-NetFirewallRule -Group ${psQuote(GROUP)} -Direction Outbound -ErrorAction SilentlyContinue | Where-Object { ($_ | Get-NetFirewallApplicationFilter).Program -eq ${psQuote(p)} })`;
 
   async function blockProgram(p, reason) {
     const why = isProtectedPath(p);
     if (why) return { ok: false, refused: why };
     const name = path.win32.basename(p);
     const desc = String(reason || 'K Guard net guard').replace(/[\r\n]+/g, ' ').slice(0, 900);
-    const script = [
-      "$ErrorActionPreference = 'Stop'",
-      `if (${findRules(p)}.Count) { 'exists'; exit 0 }`,
-      `New-NetFirewallRule -Direction Outbound -Action Block -Program ${psQuote(p)} -DisplayName ${psQuote('K Guard block: ' + name)} -Group ${psQuote(GROUP)} -Description ${psQuote(desc)} -Profile Any -Enabled True | Out-Null`,
-      "'added'"
-    ].join('\n');
-    const r = await run(script);
+    const r = await run('Block', { Program: p, Name: 'K Guard block: ' + name, Description: desc, Group: GROUP });
     const out = r.stdout.trim();
     return { ok: !r.err && /added|exists/.test(out), existed: out === 'exists', error: r.err ? (r.stderr || r.err.message).slice(0, 300) : undefined };
   }
 
   async function unblockProgram(p) {
     if (!p) return { ok: false, refused: 'empty' };
-    const r = await run(`$r = ${findRules(p)}; $r | Remove-NetFirewallRule; $r.Count`);
+    const r = await run('Unblock', { Program: p, Group: GROUP });
     return { ok: !r.err, removed: parseInt(r.stdout, 10) || 0, error: r.err ? (r.stderr || r.err.message).slice(0, 300) : undefined };
   }
 
   async function listBlocked() {
-    const r = await run(`@(Get-NetFirewallRule -Group ${psQuote(GROUP)} -Direction Outbound -ErrorAction SilentlyContinue | ForEach-Object { $f = $_ | Get-NetFirewallApplicationFilter; @{ name = $_.DisplayName; program = $f.Program; description = $_.Description; enabled = [string]$_.Enabled } }) | ConvertTo-Json -Compress -Depth 3`);
+    const r = await run('List', { Group: GROUP });
     if (r.err) return [];
     try { const v = JSON.parse(r.stdout.trim() || '[]'); return Array.isArray(v) ? v : [v]; } catch { return []; }
   }

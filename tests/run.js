@@ -9,6 +9,7 @@ process.env.KG_DATA = path.join(os.tmpdir(), 'kguard-unit-' + process.pid);
 process.env.KG_PORT = '17668';
 process.env.KG_TEST_ANSWER = 'block';
 process.env.KG_EXCEPTIONS = path.join(os.tmpdir(), 'kguard-exc-' + process.pid + '.json');
+process.env.KG_REQUESTS_BASE = path.join(os.tmpdir(), 'kguard-req-' + process.pid);
 
 const ROOT = path.resolve(__dirname, '..');
 const results = [];
@@ -28,10 +29,40 @@ const liveAgent = () => {
 };
 
 (async () => {
+// ---------- request channel (strengthening without UAC) ----------
+  await t('request channel: the service runs strengthening requests and refuses anything that weakens', async () => {
+    const requests = require('../engine/lib/requests');
+    const base = process.env.KG_REQUESTS_BASE;
+    const ran = [];
+    const svc = requests.serve(async (action, args) => { ran.push([action, args]); return { code: 0, report: { ok: true } }; }, { base });
+    try {
+      const r = await requests.send('protect-folder-add', { folder: 'D:\\Work\\Clients\\' }, { base, ackMs: 5000, doneMs: 10000 });
+      assert(r && r.code === 0 && r.viaService, 'not run: ' + JSON.stringify(r));
+      assert(ran.length === 1 && ran[0][1].folder === 'D:\\Work\\Clients', JSON.stringify(ran));
+      // The agent never even sends what weakens; the service refuses it if another program drops it by hand.
+      for (const [a, x] of [['set-mode', { mode: 'audit' }], ['browser-shield', { on: false }], ['protect-folder-add', { folder: 'C:\\Windows' }], ['protect-folder-add', { folder: 'C:' }],
+        ['protect-folder-add', { folder: 'C:\\Users\\a\\AppData\\Roaming' }], ['defender-allow-add', { kind: 'asr', file: 'C:\\x.exe' }], ['exception-remove', { id: '../x' }], ['protect-folder-add', { folder: 'D:\\x" & calc' }]])
+        assert(await requests.send(a, x, { base, ackMs: 500 }) === null, 'agent sent ' + a);
+      const id = require('crypto').randomBytes(12).toString('hex');
+      fs.writeFileSync(path.join(base, 'requests', id + '.json'), JSON.stringify({ id, action: 'defender-allow-add', args: { kind: 'asr', file: 'C:\\x.exe' } }));
+      fs.writeFileSync(path.join(base, 'requests', 'junk.json'), '{nonsense');
+      svc.scan();
+      for (let i = 0; i < 40 && !fs.existsSync(path.join(base, 'responses', id + '.json')); i++) await sleep(100);
+      const ans = JSON.parse(fs.readFileSync(path.join(base, 'responses', id + '.json'), 'utf8'));
+      assert(ans.code === 2 && ans.error === 'not-allowed', JSON.stringify(ans));
+      assert(ran.length === 1, 'ran a refused request');
+      assert(!fs.existsSync(path.join(base, 'requests', 'junk.json')), 'junk left');
+    } finally { svc.stop(); }
+    // No service (not installed or stopped): null, so the agent falls back to the UAC prompt.
+    assert(await requests.send('harden', {}, { base: path.join(base, 'none'), ackMs: 300 }) === null, 'no fallback');
+    return requests.STRENGTHEN.length + ' strengthening actions';
+  });
+
   // ---------- files ----------
   await t('every .ps1 has a UTF-8 BOM and parses', async () => {
-    const dir = path.join(ROOT, 'engine', 'ps');
-    const files = fs.readdirSync(dir).filter((f) => f.endsWith('.ps1'));
+    const files = [];
+    for (const d of ['engine/ps', 'setup', 'tools', '.']) for (const f of fs.readdirSync(path.join(ROOT, d))) if (f.endsWith('.ps1')) files.push(path.join(d, f));
+    const dir = ROOT;
     for (const f of files) {
       const b = fs.readFileSync(path.join(dir, f));
       assert(b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf, f + ' has no BOM');
@@ -553,6 +584,7 @@ const liveAgent = () => {
 
   urgent.stop(); slow.stop();
   fs.rmSync(process.env.KG_DATA, { recursive: true, force: true });
+  fs.rmSync(process.env.KG_REQUESTS_BASE, { recursive: true, force: true });
   const failed = results.filter((r) => !r[1]).length;
   console.log(`\n${results.length - failed}/${results.length} passed`);
   process.exit(failed ? 1 : 0);

@@ -27,17 +27,38 @@ action (running `Setup.exe` from a cracked-games archive). Part of the **K famil
   PowerShell scripts. No npm dependencies.
 - **Defender stays the antivirus.** K Guard never registers with Security Center.
 - **Weakening needs UAC.** Allowing an app, adding an exclusion or turning a layer off always goes through an
-  administrator prompt, so malware running as the user cannot do it.
+  administrator prompt, so malware running as the user cannot do it. Strengthening (re-apply the profile, protect
+  one more folder, take an exception back) needs no prompt: the agent asks the SYSTEM service through
+  `%ProgramData%\K Guard\requests`, and the service re-checks every request against a fixed strengthening list.
 - **Rare, specific alerts** that name the exact file, where it came from and why it is dangerous.
 
 ## Install
-Download the repository, put Node.js 22 (`node.exe`, official signed build) in `bin\`, then run
-`Install K Guard.cmd` (it asks for administrator rights once and runs a self-test). `Uninstall K Guard.cmd`
-removes everything and restores Windows' previous settings.
+Download `K-Guard-Setup-<version>.zip` from the latest release, unzip it and run `Install K Guard.cmd`. It opens the
+setup window (Arabic or English, no console), asks for administrator rights once, shows the progress and runs a
+self-test. K Guard then appears in Apps & features; uninstalling from there (or `Uninstall K Guard.cmd`) removes
+everything and restores Windows' previous settings.
+
+From a clone of the repository, put Node.js (`node.exe`, official build signed by the OpenJS Foundation) in `bin\`
+first.
+
+## Updates
+The SYSTEM service checks the latest GitHub release every 6 hours. `kguard-update.json` must carry a valid Ed25519
+signature from the key pinned in `engine/data/update-key.pub`, name a newer version and list the SHA-256 of every
+file. The service downloads the small app package (or the full one when Node.js itself changed), checks every file,
+and hands over to `engine/update-apply.js`, which swaps the folders, starts the new version and rolls back to the
+old one if it does not report in. A version that failed is never tried again.
+
+Releasing (the private key never leaves Karim's PC; it is protected with Windows DPAPI):
+```
+powershell -ExecutionPolicy Bypass -File tools\release-key.ps1 Backup   # once: password-protected copy for a USB stick
+powershell -ExecutionPolicy Bypass -File tools\release.ps1               # dist\v<version>: signed manifest, packages, setup zip
+```
+Upload everything in `dist\v<version>` (except the unzipped folder) to a GitHub release.
 
 ## Tests
 ```
 bin\node.exe tests\run.js
+bin\node.exe tests\update-test.js
 bin\node.exe tests\sim\incident.js
 ```
 The simulator replays a real infostealer chain with harmless stand-ins. **No real malware is ever used.**
