@@ -1,5 +1,5 @@
 'use strict';
-// Builds harmless test files: zips that look like the Oct 2026 lure, a "tampered" copy of a Windows program
+// Builds harmless test files: zips that look like a known lure, a "tampered" copy of a Windows program
 // (one byte changed, so its signature breaks), and clean archives for comparison. Nothing here is malware.
 const fs = require('fs');
 const path = require('path');

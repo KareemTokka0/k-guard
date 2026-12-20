@@ -138,7 +138,7 @@ async function onAppData(file) {
 
   if (LOADER_NAMES.test(name)) {
     let sig = null; try { sig = await urgent.call('sig', { path: file }, 15000); } catch { }
-    reasons.push({ code: 'SYSTEM_TOOL_COPY', ar: `نسخة من أداة ويندوز (${name}) في فولدر مخفي. البرامج الخبيثة بتنسخ الأدوات دي عشان تشتغل من وراها، وده بالظبط اللي حصل مع MSBuild على جهاز الشغل` });
+    reasons.push({ code: 'SYSTEM_TOOL_COPY', ar: `نسخة من أداة ويندوز (${name}) في فولدر مخفي. البرامج الخبيثة بتنسخ الأدوات دي عشان تشتغل من وراها، زي ما بيحصل كتير مع MSBuild` });
     if (sig && sig.status === 'HashMismatch') { reasons.push({ code: 'TAMPERED_SIGNATURE', ar: 'والنسخة دي توقيعها متلعب فيه' }); severity = 'critical'; }
     // An intact Microsoft-signed copy can be a developer tool's cache: report it, don't quarantine it.
     else severity = sig && sig.status === 'Valid' ? 'warn' : 'critical';

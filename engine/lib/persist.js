@@ -1,6 +1,6 @@
 'use strict';
 // Persistence guard: remembers every way a program can start by itself (Run keys, Startup folders, scheduled
-// tasks, services, installed apps) and checks each new entry. Malicious ones (a script in AppData, the incident's
+// tasks, services, installed apps) and checks each new entry. Malicious ones (a script in AppData, a known attack's
 // "Windows Updates Service", a fake Realtek/Wacom product with no such hardware) are removed at once, with a
 // backup so they can be put back.
 const fs = require('fs');
@@ -42,7 +42,7 @@ async function classify(item) {
   const reasons = [];
   let severity = 'info';
   const inUser = USERISH().some((u) => lf.startsWith(u));
-  if (IOC_RUN.has(lower(item.name))) { reasons.push('نفس اسم أمر التشغيل التلقائي اللي لقيناه على جهاز الشغل بعد الاختراق ("Windows Updates Service")'); severity = 'critical'; }
+  if (IOC_RUN.has(lower(item.name))) { reasons.push('نفس اسم أمر التشغيل التلقائي اللي بيسيبه برنامج سرقة باسوردات معروف ("Windows Updates Service")'); severity = 'critical'; }
   if (t.script && inUser) { reasons.push('بيشغّل سكربت مخفي من فولدرات البرامج (AppData أو Temp) كل ما الجهاز يفتح، ودي طريقة برامج التجسس'); severity = 'critical'; }
   if (/^(windows|microsoft|system|security|update|svchost|runtime|driver)/i.test(item.name || '') && inUser) { reasons.push(`الاسم "${item.name}" بيقلّد اسم من ويندوز، لكن البرنامج نفسه في فولدر عادي مش في ويندوز`); severity = sev(severity, 'danger'); }
   let sig = null;
@@ -94,7 +94,7 @@ async function hardwarePresent(re) {
 async function classifyApp(app) {
   const n = lower(app.name);
   const reasons = []; let severity = 'info';
-  if (IOC_PRODUCTS.has(n)) { reasons.push('نفس اسم البرنامج المزيف اللي سطّبه برنامج سرقة الباسوردات على جهاز الشغل في أكتوبر'); severity = 'critical'; }
+  if (IOC_PRODUCTS.has(n)) { reasons.push('نفس اسم البرنامج المزيف اللي بيسطّبه برنامج سرقة باسوردات معروف'); severity = 'critical'; }
   for (const v of threats.fakeVendorProducts) {
     if (new RegExp(v.pattern, 'i').test(n) && !(await hardwarePresent(v.hardware))) {
       reasons.push(`اسمه بيقول إنه من ${v.label}، لكن الجهاز ده مفيهوش أي قطعة من ${v.label}. البرامج الخبيثة بتتنكر في أسماء شركات الهاردوير عشان محدش يشك فيها`);

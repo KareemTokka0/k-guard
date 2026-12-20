@@ -195,7 +195,7 @@ async function analyzeArchive(file, opts = {}) {
   if (nested.length && exe.length) add('NESTED_WITH_EXEC', 1, 'جواه ملفات مضغوطة تانية ومعاها برامج');
   if (files.some((e) => RENPY.test(e.name)) && setups.length) add('RENPY_SETUP', 2, 'جواه محرك Ren\'Py/Python مع ملف Setup، وده نفس شكل حملة RenEngine اللي سرقت باسوردات 400 ألف جهاز');
   const iocHits = files.filter((e) => IOC_FILES.has(lower(path.basename(e.name))));
-  if (iocHits.length >= 2) add('INCIDENT_IOC', 5, 'جواه نفس ملفات الهجمة اللي اتعرض لها جهاز الشغل في أكتوبر', iocHits.map((e) => e.name).join(', '));
+  if (iocHits.length >= 2) add('INCIDENT_IOC', 5, 'جواه نفس ملفات هجمة سرقة باسوردات معروفة', iocHits.map((e) => e.name).join(', '));
   if (exe.length && files.length <= 3 && exe.length === files.length && st.size < 15 * MB) add('LONE_EXEC', 1, 'الملف المضغوط فيه برنامج لوحده تقريبًا');
 
   // Programs inside: pull the first few out to a private folder, check their signature, delete them. Nothing runs.

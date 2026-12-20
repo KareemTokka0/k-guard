@@ -1,5 +1,5 @@
 'use strict';
-// Incident simulator: replays the October 2026 infection chain with harmless stand-ins against a private K Guard
+// Incident simulator: replays a known infection chain with harmless stand-ins against a private K Guard
 // agent, and checks that every stage is caught — and that clean files and signed programs are left alone.
 // Nothing here is malware: the "Setup.exe" and the "MSBuild.exe" are tiny programs that only wait.
 //   bin\node.exe tests\sim\incident.js            all stages

@@ -62,12 +62,12 @@ function vRender() {
   const q = ($('#vSearch').value || '').trim().toLowerCase();
   const weak = new Map(vAudit.weak.map((w) => [w.id, w.reasons]));
   const reused = new Map(); for (const g of vAudit.reused) for (const id of g.ids) reused.set(id, g.count);
-  // Every password that was in Chrome before the theft (Oct 2026) was stolen, so each one needs a new password once.
+  // Every password that was in Chrome before the vault may already be known to a thief, so each one needs a new password once.
   const done = (e) => !!e.passwordChanged;
   const changed = vEntries.filter(done).length;
   const breached = vEntries.filter((e) => e.breached > 0).length;
   const pct = vEntries.length ? Math.round((changed / vEntries.length) * 100) : 0;
-  $('#vSummary').innerHTML = `<div class="vprog"><div><b>اتغيّر ${changed} من ${vEntries.length}</b><small>كل باسورد كان في كروم وقت السرقة لازم يتغيّر مرة. ابدأ بالمهمين: الإيميل، وبعده السوشيال، وبعده البنوك.</small></div><div class="bar"><i style="width:${pct}%"></i></div></div>
+  $('#vSummary').innerHTML = `<div class="vprog"><div><b>اتغيّر ${changed} من ${vEntries.length}</b><small>كل باسورد كان محفوظ في المتصفح الأحسن يتغيّر مرة. ابدأ بالمهمين: الإيميل، وبعده السوشيال، وبعده البنوك.</small></div><div class="bar"><i style="width:${pct}%"></i></div></div>
     <div class="chips" id="vFilter"><button class="chip ${vFilter === 'todo' ? 'active' : ''}" data-vf="todo">محتاج يتغيّر (${vEntries.length - changed})</button><button class="chip ${vFilter === 'done' ? 'active' : ''}" data-vf="done">اتغيّر (${changed})</button><button class="chip ${vFilter === 'all' ? 'active' : ''}" data-vf="all">الكل</button></div>` +
     (breached ? `<span class="bad"><b>${breached}</b> متسرّب في اختراقات معروفة</span> ` : '') +
     (reused.size ? `<span class="warnc"><b>${reused.size}</b> متكرر في أكتر من موقع</span> ` : '') +

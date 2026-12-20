@@ -104,7 +104,7 @@ function assess(p) {
   const tainted = taintedAncestor(p);
 
   if (isArchiveTemp(p.path)) {
-    reasons.push({ code: 'ARCHIVE_EXEC', ar: 'البرنامج ده بيشتغل من جوه ملف مضغوط (zip أو rar أو 7z) من غير ما يتسطّب، ودي بالظبط الطريقة اللي اتسرقت بيها باسورداتك في أكتوبر' });
+    reasons.push({ code: 'ARCHIVE_EXEC', ar: 'البرنامج ده بيشتغل من جوه ملف مضغوط (zip أو rar أو 7z) من غير ما يتسطّب، ودي من أشهر طرق سرقة الباسوردات' });
     action = 'ask';
   } else if (inDownloads(p.path) && /\.(exe|scr|com|pif)$/i.test(lp)) {
     const z = readZone(p.path);
@@ -113,7 +113,7 @@ function assess(p) {
     else if (z.hasMotw && z.zone >= 3) { reasons.push({ code: 'DOWNLOADED_EXEC', ar: `برنامج نازل من النت${z.hostUrl ? ' (' + safeHost(z.hostUrl) + ')' : ''} وبيشتغل من فولدر التنزيلات` }); action = 'check'; }
   }
 
-  // Cracked games and programs, wherever they were unpacked (on this PC they ran from D:\temp\...).
+  // Cracked games and programs, wherever they were unpacked.
   if (lp && !/^c:\\windows\\|^c:\\program files\\windowsapps\\/.test(lp) && !isDevTool(p) && /\.(exe|scr|com)$/.test(lp)) {
     const cs = cracked.programSignalsCached(p.path);
     if (cs.some((s) => s.code === 'DISABLE_AV_TOOL')) {

@@ -148,7 +148,7 @@ async function run(opts = {}) {
   // Browsers.
   for (const prof of chromeProfiles()) {
     const n = countSavedPasswords(prof.dir);
-    if (n) add({ id: `pw-${prof.browser}-${prof.profile}`, severity: n > 10 ? 'danger' : 'warn', title: `${n} باسورد محفوظين في ${prof.browser} (${prof.profile})`, detail: 'دي أول حاجة برامج السرقة بتاخدها، وده اللي حصل في أكتوبر: 131 باسورد اتسرقوا مرة واحدة. انقلهم لمدير باسوردات وامسحهم من المتصفح.', fix: { by: 'user', ar: 'المرحلة الجاية في K Guard: مدير باسوردات ونقلهم بأمان' } });
+    if (n) add({ id: `pw-${prof.browser}-${prof.profile}`, severity: n > 10 ? 'danger' : 'warn', title: `${n} باسورد محفوظين في ${prof.browser} (${prof.profile})`, detail: 'دي أول حاجة برامج السرقة بتاخدها، وبتاخدها كلها مرة واحدة. انقلهم لمدير باسوردات وامسحهم من المتصفح.', fix: { by: 'user', ar: 'المرحلة الجاية في K Guard: مدير باسوردات ونقلهم بأمان' } });
     for (const e of extensions(prof.dir)) {
       const risky = threats.riskyExtensionsNames.some((x) => lower(e.name).includes(x));
       if (risky || (e.proxy && e.allSites)) add({ id: `ext-${e.id}`, severity: risky ? 'danger' : 'warn', title: `إضافة ${prof.browser}: ${e.name}`, detail: risky ? 'إضافات الـ VPN والبروكسي المجانية بتشوف كل الصفحات اللي بتفتحها وتقدر تسرق الجلسات. إضافة 1VPN كانت على الجهاز ده وقت الاختراق.' : 'الإضافة دي تقدر تتحكم في اتصالك بكل المواقع.', fix: { by: 'user', ar: 'شيلها من صفحة الإضافات لو مش محتاجها' } });

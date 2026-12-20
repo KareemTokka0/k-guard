@@ -332,7 +332,7 @@
       "build.cmd",
       "WellnessTracker"
     ],
-    "note": "Oct 2026 incident on ORGANIX-DESIGNE: RenEngine-style loader, tampered MSBuild.exe, in-memory AjaxMin-themed DLL."
+    "note": "RenEngine-style loader, tampered MSBuild.exe, in-memory AjaxMin-themed DLL."
   },
   "vulnerableSoftware": [
     {

@@ -51,7 +51,7 @@
     'الفولدر بقى محمي من الفدية': 'The folder is now protected from ransomware', 'الفولدر بقى متراقب': 'The folder is now watched', 'اتحفظ': 'Saved'
   });
   Object.assign(D.exact, {
-    'كل باسورد كان في كروم وقت السرقة لازم يتغيّر مرة. ابدأ بالمهمين: الإيميل، وبعده السوشيال، وبعده البنوك.': 'Every password that was in Chrome at the time of the theft must be changed once. Start with the important ones: e-mail, then social media, then banks.',
+    'كل باسورد كان محفوظ في المتصفح الأحسن يتغيّر مرة. ابدأ بالمهمين: الإيميل، وبعده السوشيال، وبعده البنوك.': 'Every password that was saved in the browser is best changed once. Start with the important ones: e-mail, then social media, then banks.',
     'حساب مهم: غيّره الأول': 'Important account: change it first', 'غيّره': 'Change it', 'غيّره تاني': 'Change again',
     'غيّر الباسورد في 4 خطوات': 'Change the password in 4 steps', 'افتح صفحة التغيير': 'Open the change page',
     'بتفتح في المتصفح. لو طلبت تسجيل دخول، سجّل الأول.': 'It opens in your browser. If it asks you to sign in, sign in first.',
