@@ -4,7 +4,8 @@ const VERR = {
   'vault-bad-master': 'الباسورد الرئيسي غلط', 'vault-master-too-short': 'الباسورد الرئيسي لازم يبقى 12 حرف على الأقل',
   'vault-locked': 'الخزنة اتقفلت لوحدها، افتحها تاني', 'vault-exists': 'الخزنة موجودة بالفعل', 'vault-missing': 'مفيش خزنة لسه',
   'vault-damaged': 'ملف الخزنة بايظ. فيه نسخة احتياطية vault.kgv.bak في فولدر K Guard', 'vault-csv-header': 'الملف ده مش ملف باسوردات من كروم أو إيدج',
-  'vault-csv-empty': 'الملف فاضي', 'vault-no-password': 'لازم تكتب الباسورد', 'vault-not-found': 'الباسورد ده مش موجود'
+  'vault-csv-empty': 'الملف فاضي', 'vault-no-password': 'لازم تكتب الباسورد', 'vault-not-found': 'الباسورد ده مش موجود',
+  'vault-too-long-password': 'الباسورد أطول من 1024 حرف، فما اتحفظش', 'vault-too-long-notes': 'الملاحظة أطول من 8192 حرف، فما اتحفظتش. قصّرها وجرّب تاني'
 };
 const WEAK = { short: 'قصير', 'digits-only': 'أرقام بس', 'letters-only': 'حروف بس', common: 'مشهور جدًا', repeated: 'حرف متكرر', sequence: 'ترتيب سهل زي 1234', year: 'فيه سنة', 'has-username': 'فيه اسم المستخدم', 'has-site-name': 'فيه اسم الموقع' };
 const verr = (e) => VERR[e && e.message] || ('حصلت مشكلة: ' + (e && e.message));
@@ -182,7 +183,7 @@ function vInit() {
     const csv = await f.text(); $('#vCsv').value = '';
     try {
       const r = await vact('vault-import', { csv });
-      alert(`اتنقل ${r.imported} باسورد للخزنة.\n${r.duplicates ? r.duplicates + ' كانوا موجودين بالفعل.\n' : ''}${r.conflicts ? r.conflicts + ' موجودين بباسورد مختلف (ما اتغيروش، راجعهم بنفسك).\n' : ''}${r.skipped ? r.skipped + ' من غير باسورد اتسابوا.\n' : ''}\nمهم جدًا: امسح ملف ${f.name} دلوقتي (وفضّي سلة المحذوفات)، لأن فيه كل الباسوردات مكشوفة.\nبعدها دوس "افحص لو اتسرّبت".`);
+      alert(`اتنقل ${r.imported} باسورد للخزنة.\n${r.duplicates ? r.duplicates + ' كانوا موجودين بالفعل.\n' : ''}${r.conflicts ? r.conflicts + ' موجودين بباسورد مختلف (ما اتغيروش، راجعهم بنفسك).\n' : ''}${r.skipped ? r.skipped + ' من غير باسورد اتسابوا.\n' : ''}${r.tooLong ? r.tooLong + ' أطول من المسموح ما اتنقلوش، راجعهم بنفسك.\n' : ''}\nمهم جدًا: امسح ملف ${f.name} دلوقتي (وفضّي سلة المحذوفات)، لأن فيه كل الباسوردات مكشوفة.\nبعدها دوس "افحص لو اتسرّبت".`);
     } catch (e) { toast(verr(e)); }
     vRefresh();
   });

@@ -139,6 +139,8 @@ function serial(fn) { const p = chain.then(fn, fn); chain = p.catch(() => {}); r
 
 // ---------- entries ----------
 const clean = (v, max) => String(v == null ? '' : v).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').slice(0, max);
+// A cut password or note looks saved but is useless or incomplete: refuse it instead, so the page can say so.
+function refuseTooLong(input) { for (const f of ['password', 'notes']) if (String(input[f] == null ? '' : input[f]).length > LIMITS[f]) throw fail('vault-too-long-' + f); }
 function siteFrom(url) { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return ''; } }
 function normUrl(u) { return core.lower(String(u || '').trim()).replace(/\/+$/, ''); }
 const dupKey = (e) => normUrl(e.url) + '\n' + core.lower(String(e.username || '').trim());
@@ -146,6 +148,7 @@ function publicEntry(e) {
   return { id: e.id, site: e.site, url: e.url, username: e.username, hasNotes: !!e.notes, created: e.created, updated: e.updated, breached: e.breached == null ? null : e.breached, checked: e.checked || null, passwordChanged: e.passwordChanged || null };
 }
 function makeEntry(input, now) {
+  refuseTooLong(input);
   const e = { id: crypto.randomBytes(8).toString('hex'), created: now, updated: now, breached: null, checked: null };
   for (const f of FIELDS) e[f] = clean(input[f], LIMITS[f]);
   if (!e.site) e.site = siteFrom(e.url) || e.url || e.username;
@@ -242,6 +245,7 @@ function update(id, patch) {
   requireOpen();
   const i = S.entries.findIndex((x) => x.id === id);
   if (i < 0) throw fail('vault-not-found');
+  refuseTooLong(patch || {});
   const next = { ...S.entries[i] };
   for (const f of FIELDS) if (patch && patch[f] !== undefined) next[f] = clean(patch[f], LIMITS[f]);
   if (!next.password) throw fail('vault-no-password');
@@ -323,13 +327,13 @@ function importChromeCsv(text) {
   const now = new Date().toISOString();
   const entries = S.entries.slice();
   const byKey = new Map(entries.map((e) => [dupKey(e), e]));
-  const counts = { rows: rows.length - 1, imported: 0, duplicates: 0, conflicts: 0, skipped: 0 };
+  const counts = { rows: rows.length - 1, imported: 0, duplicates: 0, conflicts: 0, skipped: 0, tooLong: 0 };
   const conflicts = [];
   for (const r of rows.slice(1)) {
     const input = { site: at(r, ci.name), url: at(r, ci.url), username: at(r, ci.username), password: at(r, ci.password), notes: at(r, ci.note) };
     if (!input.password) { counts.skipped++; continue; }
     let e;
-    try { e = makeEntry(input, now); } catch { counts.skipped++; continue; }
+    try { e = makeEntry(input, now); } catch (err) { if (/^vault-too-long/.test(err.code)) counts.tooLong++; else counts.skipped++; continue; }
     const k = dupKey(e);
     const old = byKey.get(k);
     if (old) {

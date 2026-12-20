@@ -54,6 +54,17 @@ const reload = () => { vault.lock('test'); delete require.cache[require.resolve(
     const g = vault.get(gmail.id);
     assert(g.password === SECRET && g.notes === 'recovery: phone' && g.hasNotes);
   });
+  await t('a too long password or note is refused, never cut', async () => {
+    const n = vault.list().length;
+    await throwsCode(() => vault.add({ site: 'x', password: 'p'.repeat(1025) }), 'vault-too-long-password');
+    await throwsCode(() => vault.add({ site: 'x', password: 'p', notes: 'n'.repeat(8193) }), 'vault-too-long-notes');
+    const e = vault.add({ site: 'x', password: 'p'.repeat(1024), notes: 'n'.repeat(8192) });
+    await throwsCode(() => vault.update(e.id, { notes: 'n'.repeat(8193) }), 'vault-too-long-notes');
+    assert(vault.get(e.id).password.length === 1024 && vault.get(e.id).notes.length === 8192, 'changed');
+    const r = vault.importChromeCsv('name,url,username,password\nlong,https://long.example/,u,' + 'p'.repeat(1025));
+    assert(r.tooLong === 1 && r.imported === 0, JSON.stringify(r));
+    vault.remove(e.id); assert(vault.list().length === n, 'left over');
+  });
   await t('empty password refused', () => throwsCode(() => vault.add({ site: 'x', password: '' }), 'vault-no-password'));
   await t('file holds no plain text', () => {
     const raw = fs.readFileSync(vault.FILE, 'utf8');
