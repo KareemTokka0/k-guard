@@ -63,6 +63,7 @@ Upload everything in `dist\v<version>` (except the unzipped folder) to a GitHub 
 ```
 bin\node.exe tests\run.js
 bin\node.exe tests\update-test.js
+bin\node.exe tests\folders-test.js    # a folder taken out of protection stays out: install, update, keeper, dashboard
 bin\node.exe tests\property-test.js   # contracts of the sensitive functions, thousands of random inputs, seed printed
 bin\node.exe tests\sim\incident.js
 ```

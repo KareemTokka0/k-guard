@@ -36,7 +36,7 @@ const SAFE_SETTINGS = {
   notifyLevel: ['all', 'critical'], scheduledScan: ['off', 'daily', 'weekly'], scanHour: [0, 2, 4, 9, 12, 14, 18, 21], decisionTimeout: [60, 120, 300]
 };
 function pickSettings() {
-  return { mode: settings.mode, decisionTimeout: settings.decisionTimeout, allowDelay: settings.allowDelay, quarantineCritical: settings.quarantineCritical !== false, removeMaliciousPersistence: settings.removeMaliciousPersistence !== false, gameModeAuto: settings.gameModeAuto !== false, usbDefenderScan: settings.usbDefenderScan !== false, updatesAuto: settings.updatesAuto !== false, updIgnore: settings.updIgnore || [], watchDownloads: settings.watchDownloads || [], extraScanFolders: settings.extraScanFolders || [], protectFolders: settings.protectFolders || [], keptCracked: settings.keptCracked || [], notifyLevel: settings.notifyLevel || 'all', scheduledScan: settings.scheduledScan || 'weekly', scanHour: settings.scanHour == null ? 14 : settings.scanHour, lastScheduledScan: state.lastScheduledScan || null };
+  return { mode: settings.mode, decisionTimeout: settings.decisionTimeout, allowDelay: settings.allowDelay, quarantineCritical: settings.quarantineCritical !== false, removeMaliciousPersistence: settings.removeMaliciousPersistence !== false, gameModeAuto: settings.gameModeAuto !== false, usbDefenderScan: settings.usbDefenderScan !== false, updatesAuto: settings.updatesAuto !== false, updIgnore: settings.updIgnore || [], watchDownloads: settings.watchDownloads || [], extraScanFolders: settings.extraScanFolders || [], protectFolders: protectedFolders(), keptCracked: settings.keptCracked || [], notifyLevel: settings.notifyLevel || 'all', scheduledScan: settings.scheduledScan || 'weekly', scanHour: settings.scanHour == null ? 14 : settings.scanHour, lastScheduledScan: state.lastScheduledScan || null };
 }
 function setSettings(patch) {
   const out = {};
@@ -248,10 +248,9 @@ async function action(name, args = {}) {
       const r = adding ? await strengthen('protect-folder-add', { folder: dir }, ['-Action', 'AddProtectedFolder', '-File', dir]) : await runElevated('elevate', ['-Action', 'RemoveProtectedFolder', '-File', dir]);
       const failed = r.report && (r.report.steps.find((s) => s.status === 'failed') || {}).detail;
       if (r.code === 0) {
-        saveSettings({ protectFolders: protectedFolders() });
         record('settings', adding ? 'info' : 'warn', { action: adding ? 'protect-folder-added' : 'protect-folder-removed', path: dir, reasons: adding ? [] : [{ code: 'USER_UNPROTECT', ar: `إنت شيلت الحماية من الفدية عن ${dir} (بموافقة مدير)` }] });
       }
-      return { ok: r.code === 0, declined: r.declined, error: r.code !== 0 && !r.declined ? (/system folder|whole drive/.test(failed || '') ? 'system' : failed || 'failed') : null, folders: protectedFolders() };
+      return { ok: r.code === 0, declined: r.declined, error: r.code !== 0 && !r.declined ? (/system folder|whole drive|keep their data/.test(failed || '') ? 'system' : failed || 'failed') : null, folders: protectedFolders() };
     }
     case 'pick': {
       // Windows' own folder / file chooser; one at a time.
@@ -274,7 +273,7 @@ async function action(name, args = {}) {
     case 'settings-get': return pickSettings();
     case 'settings-set': return setSettings(args || {});
     case 'delete-quarantined': { if (!(await decide.confirmElevated())) return { ok: false, declined: true }; quarantine.remove(args.id); return { ok: true }; } // evidence: only with an admin's OK
-    case 'harden': return (await viaService('harden', {})) || runElevated('harden', ['-Mode', 'Apply', '-UserHome', process.env.USERPROFILE, '-LocalAppData', process.env.LOCALAPPDATA, '-ProtectFolders', (settings.protectFolders || []).join('|')]);
+    case 'harden': return (await viaService('harden', {})) || runElevated('harden', ['-Mode', 'Apply', '-UserHome', process.env.USERPROFILE, '-LocalAppData', process.env.LOCALAPPDATA, '-ProtectFolders', protectedFolders().join('|')]);
     case 'unharden': return runElevated('harden', ['-Mode', 'Restore', '-UserHome', process.env.USERPROFILE, '-LocalAppData', process.env.LOCALAPPDATA]);
     case 'set-mode': {
       if (args.mode !== 'audit' && args.mode !== 'strict') return { ok: false };
@@ -568,7 +567,6 @@ async function main() {
   fs.writeFileSync(lock, String(process.pid));
 
   record('engine', 'info', { message: 'K Guard agent started', version: VERSION, mode: settings.mode, pid: process.pid });
-  if (!settings.protectFolders) saveSettings({ protectFolders: defaultProtectFolders() });
   ps.urgent.start(); ps.slow.start();
   if (ps.urgent.child) procguard.addOwnPid(ps.urgent.child.pid);
   if (ps.slow.child) procguard.addOwnPid(ps.slow.child.pid);
@@ -648,16 +646,13 @@ function removeOldExplorerMenu() {
   }
 }
 
-// The ransomware-protected folders K Guard added, from the admin-only install.json (the user's settings.json copy
-// is only a mirror for display when that file cannot be read).
+// The ransomware-protected folders the user added, from the admin-only install.json. It is the only list: every path
+// that applies protection reads it (install, update, the service's keeper, this agent), so a folder the user took out
+// is never added again from somewhere else.
 function protectedFolders() {
   const inst = readJson(path.join(path.dirname(SYS_EVENTS), 'install.json'), null);
-  return inst && Array.isArray(inst.protectFolders) ? inst.protectFolders.filter(Boolean) : (settings.protectFolders || []);
-}
-function defaultProtectFolders() {
-  // Work folders worth protecting from ransomware, besides Windows' defaults (Documents, Pictures, Desktop...).
-  return ['D:\\P R O'].filter((p) => fs.existsSync(p));
+  return inst && Array.isArray(inst.protectFolders) ? inst.protectFolders.filter(Boolean) : [];
 }
 
 if (require.main === module) main();
-module.exports = { action, status, server, PORT, TOKEN };
+module.exports = { protectedFolders, action, status, server, PORT, TOKEN };

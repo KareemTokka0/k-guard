@@ -98,8 +98,11 @@ try {
       Step 'protect' 'ok' $dir
       Write-Audit ([ordered]@{ kind = 'protect-folder-add'; folder = $dir })
     } else {
-      Remove-MpPreference -ControlledFolderAccessProtectedFolders $dir -ErrorAction SilentlyContinue
-      $cur = @($cur | Where-Object { $_ -ne $dir })
+      # Every spelling of it ("D:\Work" and "D:\Work\"), in Defender and in install.json; the entry left in either one
+      # would bring the folder back.
+      foreach ($f in @($dir) + @((Get-MpPreference).ControlledFolderAccessProtectedFolders | Where-Object { $_ -and $_.TrimEnd('\') -eq $dir })) { Remove-MpPreference -ControlledFolderAccessProtectedFolders $f -ErrorAction SilentlyContinue }
+      if (@((Get-MpPreference).ControlledFolderAccessProtectedFolders | Where-Object { $_ -and $_.TrimEnd('\') -eq $dir }).Count) { throw 'Windows did not remove the folder' }
+      $cur = @($cur | Where-Object { $_.TrimEnd('\') -ne $dir })
       Step 'protect' 'ok' "removed $dir"
       Write-Audit ([ordered]@{ kind = 'protect-folder-remove'; folder = $dir })
     }

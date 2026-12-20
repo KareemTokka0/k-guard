@@ -570,4 +570,4 @@ function main() {
 }
 
 if (require.main === module) main();
-module.exports = { microsoftReader, browserHelper, installedLocalStateReader, onCredentialRead, onDefender, onCanaryTouch, CRED_FILES, log, _canaries: () => canaries, _setCanaries: (list) => { canaries = new Set(list.map(lower)); } };
+module.exports = { profileArgs, microsoftReader, browserHelper, installedLocalStateReader, onCredentialRead, onDefender, onCanaryTouch, CRED_FILES, log, _canaries: () => canaries, _setCanaries: (list) => { canaries = new Set(list.map(lower)); } };
