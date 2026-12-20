@@ -96,11 +96,12 @@ try {
   New-Item -ItemType Directory -Force -Path $rq, $rs | Out-Null
   icacls $rq /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(WD)' '*S-1-3-0:(OI)(IO)(R,W,D)' /Q | Out-Null
   icacls $rs /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' /Q | Out-Null
-  # Keep the folders the user added from the dashboard on an update; a first install starts with D:\P R O.
+  # An update keeps exactly the folders the user has now: one they took out of protection stays out. Only a first
+  # install starts with D:\P R O.
   if (-not $ProtectFolders) {
-    $old = @(); $oldFile = Join-Path $data 'install.json'
+    $old = @('D:\P R O'); $oldFile = Join-Path $data 'install.json'
     if (Test-Path -LiteralPath $oldFile) { try { $old = @((Get-Content -LiteralPath $oldFile -Raw -Encoding UTF8 | ConvertFrom-Json).protectFolders | ForEach-Object { $_ } | Where-Object { $_ -and (Test-Path -LiteralPath $_) }) } catch { } }
-    $ProtectFolders = (@('D:\P R O') + $old | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -Unique) -join '|'
+    $ProtectFolders = ($old | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -Unique) -join '|'
   }
   $inst = [ordered]@{ version = (Get-Content (Join-Path $dest 'engine\lib\core.js') -Raw | Select-String "VERSION = '([^']+)'").Matches[0].Groups[1].Value; installed = (Get-Date).ToString('o'); userName = $UserName; userHome = $UserHome; localAppData = $LocalAppData; protectFolders = @($ProtectFolders -split '\|' | Where-Object { $_ }) }
   $inst | ConvertTo-Json | Set-Content (Join-Path $data 'install.json') -Encoding UTF8
