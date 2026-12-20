@@ -54,4 +54,17 @@ const urgent = new Worker();
 const slow = new Worker();
 const arr = (x) => (x == null ? [] : Array.isArray(x) ? x : [x]);
 
-module.exports = { urgent, slow, arr, PS, psArgs, Worker };
+// One argument as Windows programs read their command line (CommandLineToArgvW): in quotes when it is empty or holds
+// a space or a quote, with a backslash before each inner quote and the backslashes before a quote doubled.
+const winArg = (s) => (s !== '' && !/[\s"]/.test(s) ? s : '"' + s.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1') + '"');
+// The command that starts one of K Guard's scripts as administrator.
+// Requires: file and args are texts without NUL. Ensures: it is one Start-Process call, and the elevated script
+// receives exactly these arguments: none added, lost, joined or split. (Start-Process itself only joins the list
+// with spaces, and refuses an empty item.)
+function elevatedCommand(file, args) {
+  const q = (s) => "'" + s.replace(/['‘-‛]/g, (c) => c + c) + "'";
+  const argList = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', file, ...args].map((a) => q(winArg(String(a)))).join(',');
+  return `try { $p = Start-Process -FilePath powershell.exe -ArgumentList ${argList} -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ErrorAction Stop; exit $p.ExitCode } catch { exit 99 }`;
+}
+
+module.exports = { elevatedCommand, urgent, slow, arr, PS, psArgs, Worker };

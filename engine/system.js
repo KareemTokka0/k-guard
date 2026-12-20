@@ -121,6 +121,7 @@ async function exportDefenderLists() {
   const r = await runPs(['-NoProfile', '-NonInteractive', '-Command', cmd], 60000);
   try { const j = JSON.parse(r.stdout.trim()); for (const k of Object.keys(j)) j[k] = arr(j[k]).filter((x) => typeof x === 'string'); writeJson(DEFENDER_LISTS, { time: new Date().toISOString(), ...j }); } catch { }
 }
+const { unapproved } = require('./lib/exclusions');
 let keeping = false;
 let lastReapply = 0;
 const failedRemovals = new Set();
@@ -131,12 +132,7 @@ async function keepProtections(reason) {
     let cur; try { cur = JSON.parse(r.stdout); } catch { return; }
     const approved = readJson(path.join(DATA_DIR, 'approved-exclusions.json'), { path: [], process: [], extension: [] });
     const before = readJson(PROFILE_BACKUP, {});
-    const okList = (kind, list) => new Set([...(approved[kind] || []), ...arr(before['exclusion' + kind[0].toUpperCase() + kind.slice(1)])].filter(Boolean).map(lower));
-    const newEx = [
-      ...arr(cur.exPath).filter((x) => x && !/^N\/A/.test(x) && !okList('path').has(lower(x))).map((v) => ({ kind: 'ExclusionPath', v })),
-      ...arr(cur.exProc).filter((x) => x && !/^N\/A/.test(x) && !okList('process').has(lower(x))).map((v) => ({ kind: 'ExclusionProcess', v })),
-      ...arr(cur.exExt).filter((x) => x && !/^N\/A/.test(x) && !okList('extension').has(lower(x))).map((v) => ({ kind: 'ExclusionExtension', v }))
-    ];
+    const newEx = unapproved(cur, approved, before);
     for (const x of newEx) {
       const rm = await runPs(['-NoProfile', '-Command', `Remove-MpPreference -${x.kind} ${psQuote(x.v)}`]);
       // An exclusion set by Group Policy cannot be removed this way: report it once, not every 5 minutes.

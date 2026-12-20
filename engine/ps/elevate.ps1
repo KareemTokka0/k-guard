@@ -92,6 +92,7 @@ try {
       if (-not (Test-Path -LiteralPath $dir -PathType Container)) { throw 'folder not found' }
       if ($dir -match '^[A-Za-z]:$') { throw 'refused: a whole drive' }
       if ($dir -like ($env:windir + '*') -or $dir -like ($env:ProgramFiles + '*') -or $dir -like (${env:ProgramFiles(x86)} + '*') -or $dir -like ($env:ProgramData + '*')) { throw 'refused: system folder' }
+      if ($dir -match '\\AppData(\\|$)' -or $dir -match '^[A-Za-z]:\\Users(\\[^\\]+)?$') { throw 'refused: programs keep their data there' }
       Add-MpPreference -ControlledFolderAccessProtectedFolders $dir
       if (-not ($cur | Where-Object { $_ -eq $dir })) { $cur += $dir }
       Step 'protect' 'ok' $dir

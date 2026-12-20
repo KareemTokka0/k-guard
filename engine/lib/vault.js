@@ -49,6 +49,10 @@ function deriveKey(master, salt, kdf) {
 // The header is authenticated (GCM additional data), so changing the KDF parameters or salt breaks the tag.
 function aad(h) { return Buffer.from(JSON.stringify([h.format, h.version, h.kdf.name, h.kdf.N, h.kdf.r, h.kdf.p, h.kdf.keyLen, h.salt]), 'utf8'); }
 
+// Contract of seal and open. Requires: a 32-byte key, and entries that are plain JSON data.
+// Ensures: open(key, seal(key, ...entries)) gives the same entries, and open never returns anything else: one changed
+// bit in the data, its tag, the IV or the header (format, KDF cost, salt) is refused. "saved" is only a date to show
+// and is not protected.
 function seal(key, salt, kdf, entries) {
   const header = { format: FORMAT, version: FORMAT_VERSION, kdf, salt: salt.toString('base64') };
   const iv = crypto.randomBytes(12);
@@ -88,7 +92,14 @@ function writeEnvelope(env) {
   try { fs.writeSync(fd, JSON.stringify(env)); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
   try {
     if (fs.existsSync(FILE)) fs.copyFileSync(FILE, BAK);
-    fs.renameSync(tmp, FILE);
+    // Windows refuses the rename while another program (antivirus, backup) has the vault open for a moment: try again
+    // briefly, as core.writeJson does, instead of losing the save.
+    for (let i = 0; ; i++) {
+      try { fs.renameSync(tmp, FILE); break; } catch (e) {
+        if (i >= 8 || !['EPERM', 'EBUSY', 'EACCES'].includes(e.code)) throw e;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25 * (i + 1));
+      }
+    }
   } catch (e) { try { fs.rmSync(tmp, { force: true }); } catch { } throw e; }
 }
 

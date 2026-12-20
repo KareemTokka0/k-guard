@@ -29,6 +29,7 @@ const backupRoot = () => path.join(process.env.ProgramData || 'C:\\ProgramData',
 
 const lower = (s) => String(s == null ? '' : s).toLowerCase();
 // PowerShell single-quoted string: double ' and the curly single quotes PowerShell also treats as quotes.
+// Requires and ensures: the same contract as psQuote in firewall.js (tests/property-test.js checks both).
 const psQuote = (s) => "'" + String(s).replace(/['\u2018-\u201b]/g, (c) => c + c) + "'";
 const BAD_PATH_CHARS = /[\0-\x1f"<>|*?`$\u2018-\u201b]/;
 const isPlainPath = (p) => typeof p === 'string' && /^[a-zA-Z]:\\/.test(p) && !BAD_PATH_CHARS.test(p);

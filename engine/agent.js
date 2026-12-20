@@ -411,9 +411,7 @@ async function strengthen(name, args, elevateArgs) { return (await viaService(na
 function runElevated(script, args) {
   const report = path.join(DATA_DIR, `elevated-${script}-${Date.now()}.json`);
   const file = path.join(ROOT, 'engine', 'ps', script + '.ps1');
-  const q = (s) => "'" + String(s).replace(/['‘-‛]/g, (c) => c + c) + "'";
-  const argList = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', file, ...args, '-Report', report].map((a) => q(/\s/.test(a) ? `"${a}"` : a)).join(',');
-  const cmd = `try { $p = Start-Process -FilePath powershell.exe -ArgumentList ${argList} -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ErrorAction Stop; exit $p.ExitCode } catch { exit 99 }`;
+  const cmd = ps.elevatedCommand(file, [...args, '-Report', report]);
   return new Promise((resolve) => {
     const child = spawn(ps.PS, ['-NoProfile', '-NonInteractive', '-Command', cmd], { windowsHide: true });
     child.on('exit', (code) => {

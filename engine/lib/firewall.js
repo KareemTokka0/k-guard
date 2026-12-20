@@ -14,13 +14,18 @@ const TRUSTED_LOCATION = /^c:\\(windows|program files|program files \(x86\))\\|^
 // PowerShell single-quoted literal: the only special character is ' itself, written twice.
 // PowerShell also ends a single-quoted string at the curly quotes U+2018..U+201B, and Windows file names may hold
 // them: a file named a’;payload;’.exe would otherwise run code here, in the SYSTEM service. Double every one.
+// Requires: any text without NUL. Ensures: PowerShell reads the result as one plain string with exactly that value;
+// nothing in it can end the string or start another command.
 const psQuote = (s) => "'" + String(s).replace(/['‘-‛]/g, (c) => c + c) + "'";
 
 // Paths that must never get a block rule: Windows itself, K Guard itself, real browsers.
+// Requires: nothing. Ensures: a reason (so: no rule) for every path inside those places, however it is spelled
+// ("..", ".", doubled "\", a name ending in a dot or space).
 function isProtectedPath(p) {
-  const l = lower(p);
-  if (!l) return 'empty';
-  if (!/^[a-z]:\\/.test(l) || /[\0-\x1f"<>|*?‘-‛`$]/.test(l)) return 'not-a-plain-path';
+  const raw = lower(p);
+  if (!raw) return 'empty';
+  if (!/^[a-z]:\\/.test(raw) || /[\0-\x1f"<>|*?‘-‛`$]/.test(raw)) return 'not-a-plain-path';
+  const l = path.win32.normalize(raw).split('\\').map((s) => s.replace(/[. ]+$/, '')).join('\\');
   if (/^[a-z]:\\windows\\/.test(l)) return 'windows';
   if (/^[a-z]:\\program files( \(x86\))?\\k guard\\/.test(l)) return 'k-guard';
   const root = lower(ROOT).replace(/\\?$/, '\\');

@@ -71,7 +71,7 @@ const settings = Object.assign({}, DEFAULT_SETTINGS, readJson(SETTINGS, {}));
 // A broken setting must never leave the downloads unwatched: fall back to the default folders.
 const badWatch = !Array.isArray(settings.watchDownloads) || !settings.watchDownloads.some((d) => d && fs.existsSync(d));
 if (badWatch) settings.watchDownloads = DEFAULT_SETTINGS.watchDownloads;
-settings.watchDownloads = settings.watchDownloads.filter((d) => d && fs.existsSync(d));
+settings.watchDownloads = settings.watchDownloads.filter((d) => typeof d === 'string' && d && fs.existsSync(d));
 if (!['strict', 'audit'].includes(settings.mode)) settings.mode = 'strict';
 // The installed K Guard takes its protection mode from %ProgramData%\K Guard\policy.json, which only an
 // administrator can write (Users have read access). settings.json is the user's own file, so malware running as the
@@ -93,7 +93,11 @@ if (INSTALLED) {
 // says (malware running as the user can write that file, then kill the agent so the watchdog restarts it).
 // testAutoAnswer only exists for the test suite, from an environment variable, never in the installed copy.
 const LOCKED = { allowNeedsAdmin: true, quarantineCritical: true, removeMaliciousPersistence: true, testAutoAnswer: '' };
+// Contract for the installed copy. Requires: nothing; settings.json may hold anything.
+// Ensures: the mode is "audit" only when the admin-only policy.json says so, the LOCKED keys keep their strong value,
+// and Downloads and Desktop stay watched (the dashboard already refuses to watch less; the file must not allow it).
 if (INSTALLED) {
+  for (const d of DEFAULT_SETTINGS.watchDownloads) if (fs.existsSync(d) && !settings.watchDownloads.some((w) => w.toLowerCase() === d.toLowerCase())) settings.watchDownloads.push(d);
   for (const [k, v] of Object.entries(LOCKED)) Object.defineProperty(settings, k, { value: v, writable: false, enumerable: false, configurable: false });
 } else if (settings.testAutoAnswer && !process.env.KG_TEST_ANSWER) settings.testAutoAnswer = '';
 function saveSettings(patch) { const p = { ...patch }; if (INSTALLED) delete p.mode; Object.assign(settings, p); writeJson(SETTINGS, { ...settings, ...(INSTALLED ? {} : { mode: settings.mode }) }); }

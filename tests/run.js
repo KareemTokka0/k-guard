@@ -409,9 +409,9 @@ const liveAgent = () => {
   });
 
   // ---------- phase-2 modules (their own suites; the LAN suite does one live scan, so only with KG_LIVE_TESTS) ----------
-  for (const suite of ['vault-test.js', 'netguard-test.js', 'uninstall-test.js'].concat(process.env.KG_LIVE_TESTS ? ['lanscan-test.js'] : [])) {
+  for (const suite of ['vault-test.js', 'netguard-test.js', 'uninstall-test.js', 'property-test.js'].concat(process.env.KG_LIVE_TESTS ? ['lanscan-test.js'] : [])) {
     await t('suite ' + suite, () => {
-      const r = require('child_process').spawnSync(process.execPath, [path.join(__dirname, suite)], { encoding: 'utf8', timeout: 300000 });
+      const r = require('child_process').spawnSync(process.execPath, [path.join(__dirname, suite)], { encoding: 'utf8', timeout: 300000, env: { KG_PROP_SCALE: '0.2', ...process.env } });
       const last = String(r.stdout || '').trim().split('\n').pop();
       assert(r.status === 0, last || r.error);
       return last;

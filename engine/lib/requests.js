@@ -20,21 +20,28 @@ const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8').rep
 
 // Actions the service may run for any local user, with the checks each argument must pass.
 const PLAIN_PATH = /^[a-z]:\\[^\r\n\0"<>|*?]+$/i;
+// True for a path written the one plain way: no ".", "..", "/", doubled "\", short name (PROGRA~1), stream, or name
+// ending in a dot or space. Windows turns all of those into another path, so a check on the text would miss it.
+const onlySpelling = (p) => p.slice(3).split('\\').every((s) => s && !/[/:]|[. ]$|~\d/.test(s));
 const STRENGTHEN = {
   harden: () => ({}),
   'exception-remove': (a) => (/^[0-9a-f]{6,40}$/i.test(String(a.id || '')) ? { id: String(a.id) } : null),
   'defender-allow-remove': (a) => ((a.kind === 'asr' || a.kind === 'cfa') && PLAIN_PATH.test(String(a.file || '')) ? { kind: a.kind, file: String(a.file) } : null),
   'protect-folder-add': (a) => {
     const f = String(a.folder || '').replace(/\\+$/, '');
-    // Never a whole drive, Windows, Program Files, ProgramData or an AppData folder: protecting those would break
-    // every program that writes there (a request any user-level program could make).
-    if (!PLAIN_PATH.test(f) || /^[a-z]:$/i.test(f) || /^[a-z]:\\(windows|program files|program files \(x86\)|programdata)(\\|$)/i.test(f) || /\\appdata(\\|$)/i.test(f)) return null;
+    // Never a whole drive, Windows, Program Files, ProgramData, an AppData folder, or C:\Users and a whole user
+    // folder (AppData is inside them): protecting those would break every program that writes there (a request any
+    // user-level program could make).
+    if (!PLAIN_PATH.test(f) || !onlySpelling(f) || /^[a-z]:\\users(\\[^\\]+)?$/i.test(f) || /^[a-z]:$/i.test(f) || /^[a-z]:\\(windows|program files|program files \(x86\)|programdata)(\\|$)/i.test(f) || /\\appdata(\\|$)/i.test(f)) return null;
     return { folder: f };
   },
   'browser-lockdown': () => ({}),
   'browser-shield': (a) => (a.on === false ? null : {}), // removing it weakens: UAC
   'set-mode': (a) => (a.mode === 'strict' ? { mode: 'strict' } : null) // "audit" weakens: UAC
 };
+// Requires: nothing; action and args are whatever any program dropped in the folder.
+// Ensures: null, or clean arguments for an action on the list above that only strengthens protection: never mode
+// "audit", never the browser shield off, never a folder whose real place would break other programs.
 const validate = (action, args) => (Object.prototype.hasOwnProperty.call(STRENGTHEN, action) ? STRENGTHEN[action](args || {}) : null);
 
 // ---------- agent side ----------

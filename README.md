@@ -63,6 +63,7 @@ Upload everything in `dist\v<version>` (except the unzipped folder) to a GitHub 
 ```
 bin\node.exe tests\run.js
 bin\node.exe tests\update-test.js
+bin\node.exe tests\property-test.js   # contracts of the sensitive functions, thousands of random inputs, seed printed
 bin\node.exe tests\sim\incident.js
 ```
 The simulator replays a real infostealer chain with harmless stand-ins. **No real malware is ever used.**

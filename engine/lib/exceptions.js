@@ -31,6 +31,8 @@ function list() {
 const ADMIN_ONLY = /^c:\\(program files( \(x86\))?|windows)\\/i;
 // Does an exception of this kind cover this program? The same contents, or the same path when that path is in an
 // admin-only folder (or the exception was saved without a hash), or the same path and the same contents elsewhere.
+// Requires: kind is one of KINDS, the path is the program's full path. Ensures: true exactly when a saved exception of
+// that kind covers it by those rules; another kind, another path or swapped contents never get through.
 function has(kind, { path: p, sha256 } = {}) {
   const lp = lower(p); const h = lower(sha256);
   return list().some((x) => {
