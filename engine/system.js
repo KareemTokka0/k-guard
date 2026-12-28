@@ -199,7 +199,7 @@ const KF_INSTALL_FILE = path.join(DATA_DIR, 'kfamily-install.json');
 // Programs that save downloads into the user's (protected) folders. Never its node.exe: an interpreter allowed into
 // protected folders would let any script through.
 const KD_WRITERS = new Set(['k downloader.exe', 'aria2c.exe', 'yt-dlp.exe', 'ffmpeg.exe', 'ffprobe.exe', 'whisper-cli.exe']);
-let kdInstall = null;
+let kdInstall = null; let kfDoubt = null; let kfUnsureLogged = false;
 async function kfamilyInstallTrust() {
   const inst = readJson(path.join(DATA_DIR, 'install.json'), {});
   if (!inst.localAppData) return;
@@ -208,9 +208,16 @@ async function kfamilyInstallTrust() {
   const legacy = { asr: [kdInstall.installDir + '\\', path.join(inst.localAppData, 'K Downloader') + '\\'], cfa: [path.join(kdInstall.installDir, 'K Downloader.exe')] };
   const prev = readJson(KF_INSTALL_FILE, null) || legacy;
   const v = await kdInstall.install();
-  // GitHub unreachable: keep what is there for the same version rather than breaking downloads while offline.
-  if (!v.ok && v.reason === 'no-manifest' && prev.version && prev.version === v.version) return;
+  // Never lock K Downloader out because of a moment: an update that is replacing files, a version or a file that cannot
+  // be read, GitHub not answering. Only a verdict that stays the same for 5 minutes takes anything away (Dec 2026: an
+  // update made the version unreadable, the exclusions went, and then ASR kept the app from ever starting again).
+  const p = kfamily.plan(prev, v, kfDoubt);
+  kfDoubt = p.doubt;
+  if (p.action === 'keep') { if (v.reason === 'unsure' && !kfUnsureLogged) { kfUnsureLogged = true; log('kfamily', 'info', { action: 'install-unsure', detail: v.detail, file: v.file }); } return; }
+  kfUnsureLogged = false;
+  if (p.action === 'wait') { setTimeout(() => kfamilyInstallTrust().catch(() => {}), 5 * 60000 + 5000).unref(); return; }
   const dataDir = path.join(inst.localAppData, 'K Downloader') + '\\';
+  // A good verdict also puts back what an earlier check took away.
   const want = v.ok
     ? { asr: [kdInstall.installDir + '\\', dataDir].filter((d) => fs.existsSync(d)), cfa: v.exes.filter((f) => KD_WRITERS.has(lower(path.basename(f)))) }
     : { asr: [], cfa: [] };
@@ -224,7 +231,7 @@ async function kfamilyInstallTrust() {
     ...del.cfa.map((x) => `Remove-MpPreference -ControlledFolderAccessAllowedApplications ${psQuote(x)}`)
   ];
   // Re-assert existing ones too on a version change (an old harden.ps1 may have removed them on restore).
-  if (cmds.length || prev.version !== v.version) {
+  if (cmds.length || (v.ok && prev.version !== v.version)) {
     const all = cmds.length ? cmds : [...want.asr.map((x) => `Add-MpPreference -AttackSurfaceReductionOnlyExclusions ${psQuote(x)}`), ...want.cfa.map((x) => `Add-MpPreference -ControlledFolderAccessAllowedApplications ${psQuote(x)}`)];
     if (all.length) await runPs(['-NoProfile', '-Command', all.map((c) => `try { ${c} -ErrorAction Stop } catch { }`).join('; ')]);
     writeJson(KF_INSTALL_FILE, { version: v.version || null, ok: v.ok, reason: v.reason || null, asr: want.asr, cfa: want.cfa, time: new Date().toISOString() });

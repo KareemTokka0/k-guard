@@ -67,11 +67,16 @@ async function isOfficialFile(file, installDir, version, opts = {}) {
   const rel = full.slice(root.length).split(path.sep).join('/');
   const want = files[rel] || files[lower(rel)];
   if (!want) return false;
-  let st; try { st = fs.statSync(full); } catch { return false; }
+  const sha = await shaOf(full);
+  return typeof sha === 'string' && lower(want) === sha;
+}
+// The file's SHA-256, null when it is not there, or the error code when it is there but cannot be read now.
+async function shaOf(full) {
+  let st; try { st = fs.statSync(full); } catch { return null; }
   const key = `${lower(full)}|${st.size}|${st.mtimeMs}`;
   let sha = hashCache.get(key);
-  if (!sha) { try { sha = await sha256File(full); } catch { return false; } hashCache.set(key, sha); if (hashCache.size > 2000) hashCache.clear(); }
-  return lower(want) === sha;
+  if (!sha) { try { sha = await sha256File(full); } catch (e) { return { unreadable: e.code || 'error' }; } hashCache.set(key, sha); if (hashCache.size > 2000) hashCache.clear(); }
+  return sha;
 }
 
 // Every file in a folder (the K Downloader browser extension) is official: none extra, none changed.
@@ -88,12 +93,18 @@ async function isOfficialFolder(dir, installDir, version, opts = {}) {
 // { ok, version, exes (full paths of the official .exe files), reason, file }
 const PROGRAM_FILE = /\.(exe|dll|node)$/i;
 const INSTALL_EXTRA = new Set(['uninstall k downloader.exe']);
+// reason: 'not-installed' only when its exe is really gone; 'unsure' when something could not be read or looks half
+// written (an update in progress): that is never a reason to take anything away.
 async function verifyInstall(installDir, version, opts = {}) {
-  if (!version) return { ok: false, reason: 'not-installed' };
+  if (!fs.existsSync(path.join(installDir, 'K Downloader.exe'))) return { ok: false, reason: 'not-installed' };
+  if (!version) return { ok: false, reason: 'unsure', detail: 'no-version' };
   const files = await manifest(version, opts);
   if (!files) return { ok: false, version, reason: 'no-manifest' };
   const listed = new Set(Object.keys(files).map(lower));
-  let found = []; try { found = fs.readdirSync(installDir, { recursive: true }).filter((n) => PROGRAM_FILE.test(n)); } catch { return { ok: false, version, reason: 'unreadable' }; }
+  let found = []; try { found = fs.readdirSync(installDir, { recursive: true }).filter((n) => PROGRAM_FILE.test(n)); } catch { return { ok: false, version, reason: 'unsure', detail: 'folder-unreadable' }; }
+  // An installer or updater writing files right now: look again later.
+  const fresh = found.some((n) => { try { return Date.now() - fs.statSync(path.join(installDir, n)).mtimeMs < 5 * 60000; } catch { return true; } });
+  if (fresh) return { ok: false, version, reason: 'unsure', detail: 'being-written' };
   for (const n of found) {
     const rel = lower(String(n).split(path.sep).join('/'));
     if (!listed.has(rel) && !INSTALL_EXTRA.has(rel)) return { ok: false, version, reason: 'extra', file: n };
@@ -102,10 +113,40 @@ async function verifyInstall(installDir, version, opts = {}) {
   for (const rel of Object.keys(files).filter((r) => PROGRAM_FILE.test(r))) {
     const full = path.join(installDir, ...rel.split('/'));
     if (!fs.existsSync(full)) continue; // an optional part not installed is not a risk
-    if (!(await isOfficialFile(full, installDir, version, opts))) return { ok: false, version, reason: 'changed', file: rel };
+    const sha = await shaOf(full); const want = lower(files[rel]);
+    if (sha && typeof sha === 'object') return { ok: false, version, reason: 'unsure', detail: 'unreadable:' + sha.unreadable, file: rel };
+    if (sha !== want) return { ok: false, version, reason: 'changed', file: rel };
     if (/\.exe$/i.test(rel)) exes.push(full);
   }
   return { ok: true, version, exes };
+}
+
+// "version" of K Downloader's package.json, read from the asar archive's own index. null when it cannot be read.
+function asarVersion(file) {
+  let fd; try { fd = fs.openSync(file, 'r'); } catch { return null; }
+  try {
+    const h = Buffer.alloc(16); if (fs.readSync(fd, h, 0, 16, 0) !== 16) return null;
+    const size = h.readUInt32LE(4); const len = h.readUInt32LE(12); if (len > 64 << 20 || size < len) return null;
+    const j = Buffer.alloc(len); fs.readSync(fd, j, 0, len, 16); const e = JSON.parse(j.toString('utf8')).files['package.json'];
+    if (!e || !Number.isInteger(e.size) || e.size > 1 << 20) return null;
+    const b = Buffer.alloc(e.size); fs.readSync(fd, b, 0, e.size, 8 + size + Number(e.offset)); const p = JSON.parse(b.toString('utf8'));
+    return p.name === 'k-downloader' && /^\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(p.version) ? p.version : null;
+  } catch { return null; } finally { fs.closeSync(fd); }
+}
+
+// What to do with the Defender entries K Guard made for K Downloader, after one check. Contract.
+// Requires: prev, what K Guard added before; verdict from verifyInstall; doubt, a negative verdict seen before.
+// Ensures: an entry is taken away only when the same negative verdict ("changed", "extra", or a really missing
+// program) was seen twice at least 5 minutes apart; "unsure" and a GitHub that does not answer keep everything; a
+// good verdict puts back whatever is missing. Entries K Guard did not make are never in any list it returns.
+function plan(prev, verdict, doubt, now = Date.now()) {
+  const keep = { action: 'keep', doubt: null };
+  if (verdict.ok) return { action: 'trust', doubt: null };
+  if (verdict.reason === 'unsure' || verdict.reason === 'no-manifest') return { ...keep, doubt };
+  const had = (prev.asr || []).length + (prev.cfa || []).length; if (!had) return keep;
+  const same = doubt && doubt.reason === verdict.reason && doubt.version === (verdict.version || null);
+  if (!same) return { action: 'wait', doubt: { reason: verdict.reason, version: verdict.version || null, since: now } };
+  return now - doubt.since >= 5 * 60000 ? { action: 'remove', doubt: null } : { action: 'wait', doubt };
 }
 
 // A trust check bound to this PC's K Downloader: localAppData of the user, and a way to read the exe's version
@@ -115,9 +156,10 @@ function createTrust({ localAppData, readVersion, fetcher } = {}) {
   let info = { at: 0, version: null };
   async function version() {
     if (Date.now() - info.at < 10 * 60000) return info.version;
-    let v = null;
-    try { const r = await readVersion(path.join(installDir, 'K Downloader.exe')); v = (/(\d+\.\d+\.\d+)/.exec(String((r && (r.product || r.file)) || '')) || [])[1] || null; } catch { /* not installed */ }
-    info = { at: Date.now(), version: v };
+    let v = asarVersion(path.join(installDir, 'resources', 'app.asar'));
+    if (!v && readVersion) { try { const r = await readVersion(path.join(installDir, 'K Downloader.exe')); v = (/(\d+\.\d+\.\d+)/.exec(String((r && (r.product || r.file)) || '')) || [])[1] || null; } catch { } }
+    // Not found: not remembered, so the next check reads it again.
+    info = { at: v ? Date.now() : 0, version: v };
     return v;
   }
   return {
@@ -129,4 +171,4 @@ function createTrust({ localAppData, readVersion, fetcher } = {}) {
   };
 }
 
-module.exports = { REPO, INSTALLER, verifyInstaller, verifyInstall, manifest, isOfficialFile, isOfficialFolder, createTrust, sha256File, _cache: cache };
+module.exports = { plan, asarVersion, REPO, INSTALLER, verifyInstaller, verifyInstall, manifest, isOfficialFile, isOfficialFolder, createTrust, sha256File, _cache: cache };
